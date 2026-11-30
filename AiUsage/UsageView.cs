@@ -64,7 +64,7 @@ internal static class UsageViewBuilder
         // set up, a failure): they are kept, but never silently: icon, amber note and badge say they are old.
         var oldNumbers = shown is { Windows.Count: > 0 } && latest is not null && latest.State != UsageState.Ok;
         var rows = shown is null ? [] : Rows(shown, settings, now, zone, effective == UsageState.Stale || oldNumbers);
-        var groups = shown is null ? "" : GroupDetail(shown);
+        var groups = shown is null ? "" : SourceGroups(shown);
         var plan = shown?.Source.PlanTier ?? "";
 
         string note;
@@ -136,6 +136,18 @@ internal static class UsageViewBuilder
     }
 
     /// <summary>
+    /// The footer of an Expanded block: where the numbers are from and the note, on one line. When that is too long, Antigravity's
+    /// shorter form leaves out the environment, so that the model group named after it stays readable.
+    /// </summary>
+    public static string Footer(UsageProviderView view, float maxWidth, Func<string, float> measure)
+    {
+        if (view.Source.Length == 0) return FitNote(view, maxWidth, measure);
+        const string environment = nameof(UsageEnvironment.Windows) + " · ";
+        var shortSource = view.Id == AntigravityUsageProvider.ProviderId && view.Source.StartsWith(environment, StringComparison.Ordinal) ? view.Source[environment.Length..] : view.Source;
+        return FitNote(view with { Note = $"{view.Source}  ·  {view.Note}", ShortNote = $"{shortSource}  ·  {view.Short}" }, maxWidth, measure);
+    }
+
+    /// <summary>
     /// The note text that fits <paramref name="maxWidth"/>: the full note, else the short one, else the short one with the start
     /// cut and an ellipsis so that the time at its end (" · hh:mm") is always kept. Last resort: the time alone.
     /// </summary>
@@ -201,11 +213,27 @@ internal static class UsageViewBuilder
 
     internal static string ShortGroup(string name) => name.EndsWith(" models", StringComparison.OrdinalIgnoreCase) ? name[..^7].TrimEnd() : name;
 
-    /// <summary>The tooltip of the one row: the most used group first, then every group's own used percent and reset time.</summary>
+    /// <summary>
+    /// What the source line says about model groups: the detail of two or more groups, or for Antigravity the name of the only one
+    /// (its own name does not say which models the numbers are for).
+    /// </summary>
+    private static string SourceGroups(UsageSnapshot snapshot)
+    {
+        var detail = GroupDetail(snapshot);
+        if (detail.Length > 0 || snapshot.Source.ProviderId != AntigravityUsageProvider.ProviderId) return detail;
+        var names = snapshot.Windows.Select(w => w.Bucket).Where(b => b.Length > 0).Distinct().ToList();
+        return names.Count == 1 ? ShortGroup(names[0]) : "";
+    }
+
+    /// <summary>
+    /// The tooltip of the one row: its group (said to be the most used when there is another to compare with), then every other
+    /// group's own used percent and reset time.
+    /// </summary>
     internal static string GroupedRowTip(QuotaWindow shown, IReadOnlyList<QuotaWindow> all, DateTimeOffset now, TimeZoneInfo zone, bool stale)
     {
-        var tip = shown.Bucket.Length > 0 ? $"{Label(shown)}, {ShortGroup(shown.Bucket)} (the most used): " + RowTip(shown, now, zone, stale)[(Label(shown).Length + 2)..] : RowTip(shown, now, zone, stale);
         var others = all.Where(w => w.Kind == shown.Kind && w.DurationMinutes == shown.DurationMinutes && !ReferenceEquals(w, shown) && w.Bucket.Length > 0).ToList();
+        var most = others.Count > 0 ? " (the most used)" : "";
+        var tip = shown.Bucket.Length > 0 ? $"{Label(shown)}, {ShortGroup(shown.Bucket)}{most}: " + RowTip(shown, now, zone, stale)[(Label(shown).Length + 2)..] : RowTip(shown, now, zone, stale);
         if (others.Count == 0) return tip;
         var lines = others.Select(w => $"{ShortGroup(w.Bucket)}: used {Math.Round(w.PercentUsed):0}%" + (w.IsResetReal && w.ResetsAt is { } at ? (at <= now ? ", reset was due" : $", resets in {ResetText(w, now)}") : "") + ".");
         return tip + "\n" + string.Join("\n", lines);

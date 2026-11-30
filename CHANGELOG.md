@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Antigravity no longer shows the Gemini group** (rows, tooltips, Expanded source line and warnings): turn **Gemini** on to keep seeing it. Its other groups work as before; when `agy` reports no group for one of the two providers, that provider says *no quota reported*. Saved settings keep their toggles and order, and a warning already shown for the Gemini group is not repeated for the same window.
+- **Antigravity no longer shows the Gemini group** (rows, tooltips, Expanded source line and warnings): turn **Gemini** on to keep seeing it. Its other groups work as before; when `agy` reports no group for one of the two providers, that provider says *no quota reported*. Saved settings keep their toggles and order, and a warning already shown for a group whose name says Gemini is not repeated for the same window. A Gemini group that only a bucket id identifies (its name does not say Gemini, or it has no name) is not recognised in what the earlier version saved: it can warn once more, and its saved numbers stay under Antigravity until the first new read. With one group left under Antigravity, its source line names that group.
 
 ### Known issues
 

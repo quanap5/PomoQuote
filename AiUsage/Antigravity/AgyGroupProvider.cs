@@ -40,10 +40,13 @@ internal abstract class AgyGroupProvider : IUsageProvider
         var source = new UsageSource(Id, UsageEnvironment.Windows, "", "");
         if (reading.State != UsageState.Ok) return UsageSnapshot.Empty(source, reading.ObservedAt, DataSource, reading.State, reading.ErrorText);
 
-        var windows = reading.Windows.Where(w => Shows(w.Gemini)).Select(w => w.Window).ToList();
-        return windows.Count == 0
-            ? UsageSnapshot.Empty(source, reading.ObservedAt, DataSource, UsageState.NoQuota, NoQuotaText)
-            : new UsageSnapshot(source, windows, reading.ObservedAt, DataSource, UsageState.Ok);
+        var windows = reading.Answer.Windows.Where(w => Shows(w.Gemini)).Select(w => w.Window).ToList();
+        if (windows.Count > 0) return new UsageSnapshot(source, windows, reading.ObservedAt, DataSource, UsageState.Ok);
+
+        // A group of this provider that is listed but cannot be read is an answer that is not understood, not an absence of quota.
+        return reading.Answer.ListedGroups.Any(Shows)
+            ? UsageSnapshot.Empty(source, reading.ObservedAt, DataSource, UsageState.Unsupported, AgyUsageReader.UnexpectedText)
+            : UsageSnapshot.Empty(source, reading.ObservedAt, DataSource, UsageState.NoQuota, NoQuotaText);
     }
 
     /// <summary>A cached reading as this provider shows it now. A provider caches only its own groups, so as a rule it is shown as it is.</summary>

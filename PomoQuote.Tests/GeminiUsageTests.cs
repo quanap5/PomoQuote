@@ -143,13 +143,13 @@ public sealed class GeminiGroupTests
     public void The_Gemini_group_is_matched_by_its_name_or_a_bucket_id_and_anything_else_is_not(string name, string bucketId, bool gemini)
     {
         Assert.Equal(gemini, AgyGroups.IsGemini(name, [bucketId]));
-        Assert.Equal(gemini, Assert.Single(AgyUsageParser.ParseGroups(GeminiSamples.Make((name, bucketId)))).Gemini);
+        Assert.Equal(gemini, Assert.Single(AgyUsageParser.ParseAnswer(GeminiSamples.Make((name, bucketId))).Windows).Gemini);
     }
 
     [Fact]
     public void A_group_without_a_name_is_named_after_the_provider_that_shows_it()
     {
-        var windows = AgyUsageParser.ParseGroups(GeminiSamples.Make(("", "gemini-weekly"), ("", "other-weekly")));
+        var windows = AgyUsageParser.ParseAnswer(GeminiSamples.Make(("", "gemini-weekly"), ("", "other-weekly"))).Windows;
 
         Assert.Equal(["Gemini", "Antigravity"], windows.Select(w => w.Window.Bucket));
     }
@@ -295,6 +295,87 @@ public sealed class GeminiProviderTests
         Assert.Equal(3, runner.Calls);
     }
 
+    [Theory]
+    [InlineData("""{"status":"ERROR","error":"authentication required"}""", UsageState.NotLoggedIn)]
+    [InlineData("""{"status":"ERROR","error":"the backend is down"}""", UsageState.Error)]
+    [InlineData("not the report", UsageState.Unsupported)]
+    public async Task A_failed_read_is_not_handed_to_the_other_provider_or_to_a_test_a_moment_later(string failure, UsageState state)
+    {
+        var runner = new CountingAgy(failure);
+        var clock = new FakeClock();
+        var (antigravity, gemini, _) = Pair(runner, clock);
+        Assert.Equal(state, (await antigravity.ReadAsync(CancellationToken.None)).State);
+
+        runner.Output = GeminiSamples.Both(); // the user has signed in, or the trouble has passed
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var next = await gemini.ReadAsync(CancellationToken.None);
+
+        Assert.Equal(UsageState.Ok, next.State);
+        Assert.Equal(2, runner.Calls);
+    }
+
+    [Fact]
+    public async Task Callers_of_one_running_read_share_its_failure()
+    {
+        var runner = new CountingAgy("""{"status":"ERROR","error":"authentication required"}""", gated: true);
+        var (antigravity, gemini, _) = Pair(runner);
+
+        var first = antigravity.ReadAsync(CancellationToken.None);
+        var second = gemini.ReadAsync(CancellationToken.None);
+        await runner.Started();
+        runner.Release();
+
+        Assert.Equal(UsageState.NotLoggedIn, (await first).State);
+        Assert.Equal(UsageState.NotLoggedIn, (await second).State);
+        Assert.Equal(1, runner.Calls);
+    }
+
+    [Theory]
+    [InlineData("""{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly"}]}""")] // no fraction
+    [InlineData("""{"name":"Gemini Models","buckets":[]}""")]
+    [InlineData("""{"name":"Gemini Models"}""")]
+    [InlineData("""{"buckets":[{"id":"gemini-weekly","remaining_fraction":"half"}]}""")]
+    public async Task A_listed_group_that_cannot_be_read_is_unsupported_for_its_provider_and_the_reads_go_on(string unreadable)
+    {
+        const string other = """{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0.8}]}""";
+        var runner = new CountingAgy(AgySamples.With($"[{unreadable},{other}]"));
+        var (antigravity, gemini, reader) = Pair(runner);
+
+        var own = await gemini.ReadAsync(CancellationToken.None);
+        var rest = await antigravity.ReadAsync(CancellationToken.None);
+
+        Assert.Equal(UsageState.Unsupported, own.State);
+        Assert.Contains("unsupported version", own.ErrorText);
+        Assert.Equal(UsageState.Ok, rest.State);
+        Assert.False(reader.Halted);
+    }
+
+    [Fact]
+    public async Task An_unreadable_group_that_is_not_Gemini_is_unsupported_for_Antigravity()
+    {
+        var answer = AgySamples.With("""[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.5}]},{"name":"Claude and GPT models","buckets":[{"window":"weekly"}]}]""");
+        var (antigravity, gemini, _) = Pair(new CountingAgy(answer));
+
+        Assert.Equal(UsageState.Unsupported, (await antigravity.ReadAsync(CancellationToken.None)).State);
+        Assert.Equal(UsageState.Ok, (await gemini.ReadAsync(CancellationToken.None)).State);
+    }
+
+    [Fact]
+    public async Task An_unreadable_Gemini_group_keeps_the_earlier_numbers_marked_as_old()
+    {
+        var runner = new CountingAgy(GeminiSamples.Both());
+        var clock = new FakeClock();
+        using var collector = new UsageCollector([new GeminiUsageProvider(runner, clock)], clock);
+        await collector.RefreshAsync("gemini");
+
+        runner.Output = AgySamples.With("""[{"name":"Gemini Models","buckets":[]},{"name":"Other","buckets":[{"window":"weekly","remaining_fraction":0.5}]}]""");
+        clock.Advance(TimeSpan.FromMinutes(5));
+        await collector.RefreshAsync("gemini");
+
+        Assert.Equal(UsageState.Unsupported, collector.StatusOf("gemini")!.Latest!.State);
+        Assert.Equal(2, collector.StatusOf("gemini")!.Shown!.Windows.Count);
+    }
+
     [Fact]
     public async Task One_provider_alone_starts_the_program_for_each_of_its_reads()
     {
@@ -349,6 +430,113 @@ public sealed class GeminiProviderTests
         runner.Release();
         Assert.Equal(UsageState.Ok, (await again).State);
         Assert.Equal(2, runner.Calls);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="action"/> on a new thread, which has no synchronization context: what was waiting then resumes inside the
+    /// cancellation itself, as it does when a timer cancels.
+    /// </summary>
+    private static void OnABareThread(Action action)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                Assert.Null(SynchronizationContext.Current);
+                action();
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.Start();
+        Assert.True(thread.Join(TimeSpan.FromSeconds(10)), "the thread did not finish");
+        if (failure is not null) throw new InvalidOperationException(failure.Message, failure);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task Cancelling_from_a_thread_without_a_context_stops_the_program_when_the_last_caller_leaves(int callers)
+    {
+        var runner = new CountingAgy(GeminiSamples.Both(), gated: true);
+        var (antigravity, gemini, _) = Pair(runner);
+        IUsageProvider[] providers = [antigravity, gemini];
+        var cancels = Enumerable.Range(0, callers).Select(_ => new CancellationTokenSource()).ToArray();
+
+        var reads = cancels.Select((cancel, i) => providers[i].ReadAsync(cancel.Token)).ToArray();
+        await runner.Started();
+        for (var i = 0; i < callers; i++)
+        {
+            OnABareThread(cancels[i].Cancel);
+            Assert.Equal(i == callers - 1 ? 1 : 0, runner.Cancelled); // at once, and only when nobody is left
+        }
+
+        foreach (var read in reads) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
+        var again = gemini.ReadAsync(CancellationToken.None); // a new start, not the stopped one
+        await runner.Started();
+        runner.Release();
+        Assert.Equal(UsageState.Ok, (await again).State);
+        Assert.Equal(2, runner.Calls);
+        foreach (var cancel in cancels) cancel.Dispose();
+    }
+
+    [Fact]
+    public async Task One_caller_leaving_from_a_bare_thread_is_counted_once_and_the_other_still_gets_the_answer()
+    {
+        var runner = new CountingAgy(GeminiSamples.Both(), gated: true);
+        var (antigravity, gemini, _) = Pair(runner);
+        using var cancel = new CancellationTokenSource();
+
+        var leaving = antigravity.ReadAsync(cancel.Token);
+        var staying = gemini.ReadAsync(CancellationToken.None);
+        await runner.Started();
+        OnABareThread(cancel.Cancel);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => leaving);
+        Assert.Equal(0, runner.Cancelled);
+        runner.Release();
+
+        Assert.Equal(UsageState.Ok, (await staying).State);
+    }
+
+    [Fact]
+    public async Task A_token_that_is_already_cancelled_starts_nothing_and_does_not_count_as_a_caller()
+    {
+        var runner = new CountingAgy(GeminiSamples.Both(), gated: true);
+        var (antigravity, gemini, _) = Pair(runner);
+        var cancelled = new CancellationToken(canceled: true);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => antigravity.ReadAsync(cancelled));
+        Assert.Equal(0, runner.Calls);
+
+        using var cancel = new CancellationTokenSource();
+        var waiting = gemini.ReadAsync(cancel.Token);
+        await runner.Started();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => antigravity.ReadAsync(cancelled));
+        Assert.Equal(0, runner.Cancelled);
+        OnABareThread(cancel.Cancel);
+
+        Assert.Equal(1, runner.Cancelled);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        Assert.Equal(1, runner.Calls);
+    }
+
+    [Theory]
+    [InlineData("gemini")]
+    [InlineData("antigravity", "gemini")]
+    public async Task The_read_limit_of_the_collector_stops_the_program_each_time(params string[] ids)
+    {
+        var runner = new CountingAgy(GeminiSamples.Both(), gated: true); // never answers
+        var (antigravity, gemini, _) = Pair(runner);
+        using var collector = new UsageCollector([antigravity, gemini], new FakeClock(), readLimit: TimeSpan.FromMilliseconds(500));
+
+        for (var round = 1; round <= 3; round++)
+        {
+            await collector.RefreshAsync(ids).WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.True(SpinWait.SpinUntil(() => runner.Cancelled == round, TimeSpan.FromSeconds(5)), $"round {round}: {runner.Calls} starts, {runner.Cancelled} stops");
+            Assert.Equal(round, runner.Calls);
+            Assert.All(ids, id => Assert.Equal(UsageState.Error, collector.StatusOf(id)!.Latest!.State));
+        }
     }
 }
 
@@ -409,7 +597,31 @@ public sealed class GeminiViewAndAlertTests : IDisposable
         Assert.Equal(["40%", "20%"], view.Rows.Select(r => r.Percent)); // Gemini's 90% is not here
         var everything = string.Join("\n", view.Rows.Select(r => r.Tip).Append(view.Tip).Append(view.Source));
         Assert.DoesNotContain("Gemini", everything);
-        Assert.Contains("Claude and GPT (the most used)", view.Rows[0].Tip);
+        // One group is left: it is named, and nothing is called "the most used" when there is nothing to compare with.
+        Assert.StartsWith("5h, Claude and GPT: used 40%, left 60%.", view.Rows[0].Tip);
+        Assert.DoesNotContain("most used", everything);
+        Assert.Equal("Windows · Claude and GPT", view.Source);
+        Assert.Contains("Source: Windows · Claude and GPT", view.Tip);
+    }
+
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(1.25f)]
+    [InlineData(1.5f)]
+    [InlineData(2f)]
+    public async Task The_Expanded_footer_names_Antigravitys_one_group_in_full_at_every_scale(float scale)
+    {
+        var snapshot = await Read(new AntigravityUsageProvider(new CountingAgy(GeminiSamples.Both()), new AgyClock()));
+        var view = UsageViewBuilder.Build(new UsageStatus("antigravity", "Antigravity", snapshot, snapshot), UsageSettings.Default, AgySamples.Now, Utc);
+        using var bitmap = new Bitmap(1, 1);
+        using var graphics = Graphics.FromImage(bitmap);
+        using var font = new Font("Segoe UI", 11f * scale, FontStyle.Regular, GraphicsUnit.Pixel); // the footer's font
+        using var near = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
+        var room = PomoQuote.Widget.UsageGeometry.CardRowsWidth * scale;
+
+        var footer = UsageViewBuilder.Footer(view, room, s => graphics.MeasureString(s, font, int.MaxValue, near).Width);
+
+        Assert.Equal("Claude and GPT  ·  updated 06:00", footer);
     }
 
     [Fact]
@@ -752,6 +964,14 @@ public sealed class GeminiWidgetTests : IDisposable
             form.SetWidgetMode(true);
             var view = form.WidgetViewForTests;
             float[] scales = [1f, 1.25f, 1.5f, 2f];
+
+            // The list the logo opens has all five with their icons.
+            using (var list = view.BuildProviderList())
+            {
+                var items = list.Items.Cast<ToolStripMenuItem>().ToList();
+                Assert.Equal(Ids, items.Select(i => (string)i.Tag!));
+                Assert.All(items, i => Assert.NotNull(i.Image));
+            }
 
             // The carousel steps through all five and back to the first.
             var walked = new List<string?> { "codex" };

@@ -19,6 +19,15 @@ internal sealed class AgyReportedErrorException(bool signedOut) : Exception("The
 internal sealed record AgyWindow(QuotaWindow Window, bool Gemini);
 
 /// <summary>
+/// The windows that could be read, and one entry per group the answer listed (true for Gemini), also for a group none of whose
+/// buckets could be read: "listed but unreadable" is not the same as "not listed".
+/// </summary>
+internal sealed record AgyAnswer(IReadOnlyList<AgyWindow> Windows, IReadOnlyList<bool> ListedGroups)
+{
+    public static AgyAnswer None { get; } = new([], []);
+}
+
+/// <summary>
 /// Reads the JSON that `agy -p /usage --output-format json` prints: an envelope with `status`, `num_turns`, `usage.total_tokens` and
 /// `command` { `name`, `data` { `groups` [ { `name`, `buckets` [ { `id`, `window`, `remaining_fraction`, `reset_time` } ] } ] } }. The shape is
 /// not a documented contract, so unknown and missing fields are tolerated and only what is needed is checked. Each bucket becomes one
@@ -30,10 +39,10 @@ internal static class AgyUsageParser
     public const int FiveHourMinutes = 300;
 
     /// <summary>Every window of the answer, whichever group it belongs to.</summary>
-    public static IReadOnlyList<QuotaWindow> Parse(string output) => ParseGroups(output).Select(w => w.Window).ToList();
+    public static IReadOnlyList<QuotaWindow> Parse(string output) => ParseAnswer(output).Windows.Select(w => w.Window).ToList();
 
-    /// <summary>Every window of the answer, each marked as Gemini or not.</summary>
-    public static IReadOnlyList<AgyWindow> ParseGroups(string output)
+    /// <summary>Every window of the answer, each marked as Gemini or not, and the groups the answer listed.</summary>
+    public static AgyAnswer ParseAnswer(string output)
     {
         var start = output.IndexOf('{');
         var end = output.LastIndexOf('}');
@@ -71,6 +80,7 @@ internal static class AgyUsageParser
         }
 
         var windows = new List<AgyWindow>();
+        var listed = new List<bool>();
         if (root.GetProperty("command").TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
             && data.TryGetProperty("groups", out var groups) && groups.ValueKind == JsonValueKind.Array)
         {
@@ -78,8 +88,10 @@ internal static class AgyUsageParser
             {
                 if (group.ValueKind != JsonValueKind.Object) continue;
                 var name = group.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString()?.Trim() ?? "" : "";
-                if (!group.TryGetProperty("buckets", out var buckets) || buckets.ValueKind != JsonValueKind.Array) continue;
-                var gemini = AgyGroups.IsGemini(name, buckets.EnumerateArray().Select(BucketId));
+                var hasBuckets = group.TryGetProperty("buckets", out var buckets) && buckets.ValueKind == JsonValueKind.Array;
+                var gemini = AgyGroups.IsGemini(name, hasBuckets ? buckets.EnumerateArray().Select(BucketId) : null);
+                listed.Add(gemini);
+                if (!hasBuckets) continue;
                 if (name.Length == 0) name = gemini ? "Gemini" : "Antigravity"; // a group without a name
                 foreach (var bucket in buckets.EnumerateArray())
                 {
@@ -89,7 +101,7 @@ internal static class AgyUsageParser
         }
 
         if (windows.Count == 0) throw new UsageParseException("The answer has no usable quota bucket.");
-        return windows;
+        return new AgyAnswer(windows, listed);
     }
 
     /// <summary>True unless the answer reports a conversation turn or token use (fields that are missing say nothing).</summary>

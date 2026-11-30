@@ -2,14 +2,17 @@ using System.ComponentModel;
 
 namespace PomoQuote.AiUsage;
 
-/// <summary>What one read of the usage command gave: how it ended, a short reason, and every group's windows (only when it ended well).</summary>
-internal sealed record AgyReading(UsageState State, string ErrorText, IReadOnlyList<AgyWindow> Windows, DateTimeOffset ObservedAt);
+/// <summary>
+/// What one read of the usage command gave: how it ended, a short reason, and (only when it ended well) every group's windows and
+/// which groups the answer listed.
+/// </summary>
+internal sealed record AgyReading(UsageState State, string ErrorText, AgyAnswer Answer, DateTimeOffset ObservedAt);
 
 /// <summary>
 /// The one reader of `agy -p /usage --output-format json`, shared by the providers that show a part of its answer (Antigravity and
 /// Gemini), so that one process serves both. A caller that arrives while a read is running joins it; a caller that arrives just after
-/// a read it has not been given yet gets that one; every other call starts a new read. A caller that stops waiting leaves the read
-/// to the others, and the last one to leave stops the program.
+/// a good read it has not been given yet gets that one (a failed read is never handed on); every other call starts a new read. A
+/// caller that stops waiting leaves the read to the others, and the last one to leave stops the program.
 ///
 /// Guards: the answer must come from the usage command and report no conversation turn and no token use, otherwise the reader says
 /// "unsupported version" and starts the program no more until the app restarts, for every provider (a read that might spend quota is
@@ -20,7 +23,10 @@ internal sealed class AgyUsageReader
     /// <summary>How old a finished read may be and still serve a provider that has not had it (two providers of one refresh ask a moment apart).</summary>
     public static readonly TimeSpan ShareWindow = TimeSpan.FromSeconds(20);
 
-    private const string HaltedText = "The Antigravity CLI answered in a way PomoQuote does not understand (unsupported version). Reading is stopped until PomoQuote restarts.";
+    /// <summary>The reason shown for an answer, or a part of it, in a shape that is not understood (the reads go on).</summary>
+    public const string UnexpectedText = "Unexpected answer from the Antigravity CLI (unsupported version?).";
+
+    private const string HaltedText ="The Antigravity CLI answered in a way PomoQuote does not understand (unsupported version). Reading is stopped until PomoQuote restarts.";
 
     private readonly IAgyRunner _runner;
     private readonly TimeProvider _clock;
@@ -61,15 +67,35 @@ internal sealed class AgyUsageReader
             run.Waiting++;
         }
 
-        using var leave = cancellationToken.Register(() => Leave(run));
-        return await run.Result.WaitAsync(cancellationToken).ConfigureAwait(false);
+        // A caller that stops waiting leaves exactly once. The callback is registered after WaitAsync's own, so it runs before it, on
+        // the cancelling thread. The catch covers the other order: without a synchronization context this method resumes inside the
+        // cancellation and would dispose a registration that has not run yet.
+        var left = 0;
+        void LeaveOnce()
+        {
+            if (Interlocked.Exchange(ref left, 1) == 0) Leave(run);
+        }
+
+        var answer = run.Result.WaitAsync(cancellationToken);
+        using var registration = cancellationToken.Register(LeaveOnce);
+        try
+        {
+            return await answer.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            LeaveOnce();
+            throw;
+        }
     }
 
+    /// <summary>A running read is joined whatever it will give; a finished one is handed on only when it ended well.</summary>
     private bool CanServe(Run run, string consumer)
     {
         if (run.Abandoned) return false;
         if (!run.Result.IsCompleted) return true;
-        return run.Result.IsCompletedSuccessfully && !run.Served.Contains(consumer) && _clock.GetUtcNow() - run.Result.Result.ObservedAt <= ShareWindow;
+        return run.Result.IsCompletedSuccessfully && run.Result.Result is { State: UsageState.Ok } reading
+            && !run.Served.Contains(consumer) && _clock.GetUtcNow() - reading.ObservedAt <= ShareWindow;
     }
 
     private void Leave(Run run)
@@ -106,8 +132,8 @@ internal sealed class AgyUsageReader
 
         try
         {
-            var windows = AgyUsageParser.ParseGroups(result.Output);
-            return new AgyReading(UsageState.Ok, "", windows, _clock.GetUtcNow());
+            var answer = AgyUsageParser.ParseAnswer(result.Output);
+            return new AgyReading(UsageState.Ok, "", answer, _clock.GetUtcNow());
         }
         catch (AgyReportedErrorException reported)
         {
@@ -128,11 +154,11 @@ internal sealed class AgyUsageReader
                 return Failed(UsageState.NotLoggedIn, "The Antigravity CLI is not signed in. Run agy once in a terminal.");
             }
 
-            return Failed(UsageState.Unsupported, "Unexpected answer from the Antigravity CLI (unsupported version?).");
+            return Failed(UsageState.Unsupported, UnexpectedText);
         }
     }
 
-    private AgyReading Failed(UsageState state, string text) => new(state, text, [], _clock.GetUtcNow());
+    private AgyReading Failed(UsageState state, string text) => new(state, text, AgyAnswer.None, _clock.GetUtcNow());
 
     /// <summary>One start of the program and the providers waiting for, or already given, its answer.</summary>
     private sealed class Run

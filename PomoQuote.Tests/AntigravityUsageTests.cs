@@ -667,14 +667,14 @@ public sealed class AntigravityViewTests
     }
 
     [Fact]
-    public void A_single_group_has_no_group_detail()
+    public void A_single_group_is_named_in_the_source_line_and_not_called_the_most_used()
     {
-        var json = AgySamples.With("""[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-02T00:00:00Z"}]}]""");
+        var json = AgySamples.With("""[{"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-02T00:00:00Z"}]}]""");
 
         var view = UsageViewBuilder.Build(Status(json), UsageSettings.Default, AgySamples.Now, Utc);
 
-        Assert.Equal("Windows", view.Source);
-        Assert.Single(view.Rows);
+        Assert.Equal("Windows · Claude and GPT", view.Source); // the name only: there is nothing to list percentages against
+        Assert.DoesNotContain("most used", Assert.Single(view.Rows).Tip);
     }
 
     [Fact]
