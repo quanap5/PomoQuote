@@ -183,7 +183,7 @@ public sealed class AntigravityProviderTests
         var snapshot = await provider.ReadAsync(CancellationToken.None);
 
         Assert.Equal(UsageState.Ok, snapshot.State);
-        Assert.Equal(2, snapshot.Windows.Count);
+        Assert.Equal("Claude and GPT models", Assert.Single(snapshot.Windows).Bucket); // the Gemini group belongs to the Gemini provider
         Assert.Equal("antigravity", snapshot.Source.ProviderId);
         Assert.Equal("", snapshot.Source.AccountKey);
         Assert.Equal("", snapshot.Source.PlanTier);
@@ -390,12 +390,13 @@ public sealed class AntigravityAlertTests
     [Fact]
     public void A_restart_does_not_repeat_the_warnings_that_were_shown()
     {
+        // Groups that stay with Antigravity (a stored key of the Gemini group moves to the Gemini provider, covered there).
         var first = new UsageAlertEngine();
-        first.Evaluate(Groups(90, 90), Levels);
+        first.Evaluate(Groups(90, 90, geminiName: "Some New Models"), Levels);
 
         var restarted = new UsageAlertEngine(first.FiredKeys.ToList());
 
-        Assert.Empty(restarted.Evaluate(Groups(90, 90), Levels).Alerts);
+        Assert.Empty(restarted.Evaluate(Groups(90, 90, geminiName: "Some New Models"), Levels).Alerts);
     }
 
     [Fact]

@@ -55,8 +55,8 @@ internal static class UsageViewBuilder
     {
         var shown = status.Shown;
         var latest = status.Latest;
-        // Antigravity and Grok are read every 5 minutes whatever the setting says, so their numbers are old only after twice that.
-        var fixedPoll = status.ProviderId == AntigravityUsageProvider.ProviderId ? AntigravityUsageProvider.Poll : status.ProviderId == GrokUsageProvider.ProviderId ? GrokUsageProvider.Poll : (TimeSpan?)null;
+        // Antigravity, Gemini and Grok are read every 5 minutes whatever the setting says, so their numbers are old only after twice that.
+        var fixedPoll = HasModelGroups(status.ProviderId) ? AgyGroupProvider.Poll : status.ProviderId == GrokUsageProvider.ProviderId ? GrokUsageProvider.Poll : (TimeSpan?)null;
         var interval = fixedPoll is { } poll && settings.Interval < poll ? poll : settings.Interval;
         var effective = latest?.EffectiveState(now, interval);
 
@@ -89,6 +89,10 @@ internal static class UsageViewBuilder
                 (note, problem) = ($"updated {Clock(latest!.ObservedAt, zone)}", false);
                 shortNote = note;
                 break;
+            case UsageState.NoQuota:
+                (note, problem) = ("no quota reported", false); // a good answer with nothing for this provider; the tooltip says what
+                shortNote = note;
+                break;
             case UsageState.Stale:
                 (note, problem) = ($"stale, from {Clock(latest!.ObservedAt, zone)}", true);
                 shortNote = $"stale · {Clock(latest.ObservedAt, zone)}";
@@ -113,7 +117,7 @@ internal static class UsageViewBuilder
         var severity = effective switch
         {
             UsageState.Stale => ProviderSeverity.Stale,
-            UsageState.Ok or null or UsageState.Waiting or UsageState.NotSetUp or UsageState.NoPlanLimits => rows.Any(r => r.Level != UsageLevel.Normal) ? ProviderSeverity.NearLimit : ProviderSeverity.None,
+            UsageState.Ok or null or UsageState.Waiting or UsageState.NotSetUp or UsageState.NoPlanLimits or UsageState.NoQuota => rows.Any(r => r.Level != UsageLevel.Normal) ? ProviderSeverity.NearLimit : ProviderSeverity.None,
             _ => ProviderSeverity.Error,
         };
         if (oldNumbers && severity is ProviderSeverity.None or ProviderSeverity.NearLimit) severity = ProviderSeverity.Stale;
@@ -123,6 +127,7 @@ internal static class UsageViewBuilder
         var tip = new List<string> { status.DisplayName + (plan.Length > 0 ? $" ({plan})" : "") };
         if (source.Length > 0) tip.Add("Source: " + source);
         tip.Add(note.Length > 0 ? char.ToUpperInvariant(note[0]) + note[1..] : note);
+        if (effective == UsageState.NoQuota && latest!.ErrorText.Length > 0) tip.Add(latest.ErrorText);
         if (status.Refreshing) tip.Add("Updating...");
         if (rows.Any(r => r.Level == UsageLevel.Critical)) tip.Add("A window is almost used up.");
         else if (rows.Any(r => r.Level == UsageLevel.Warning)) tip.Add("A window is getting full.");
@@ -162,13 +167,18 @@ internal static class UsageViewBuilder
     }
     private static List<UsageRow> Rows(UsageSnapshot snapshot, UsageSettings settings, DateTimeOffset now, TimeZoneInfo zone, bool stale)
     {
-        var grouped = snapshot.Source.ProviderId == AntigravityUsageProvider.ProviderId;
+        var grouped = HasModelGroups(snapshot.Source.ProviderId);
         var windows = grouped ? MostUsedPerKind(snapshot.Windows) : snapshot.Windows;
+        // Gemini normally has one group, its own: its rows then read like any other provider's.
+        var nameGroups = grouped && (snapshot.Source.ProviderId != GeminiUsageProvider.ProviderId || snapshot.Windows.Select(w => w.Bucket).Distinct().Count() > 1);
         return windows
             .OrderBy(w => w.Kind)
-            .Select(w => new UsageRow(Label(w), $"{Math.Round(w.PercentUsed):0}%", Math.Clamp(w.PercentUsed / 100, 0, 1), ResetText(w, now), LevelFor(w.PercentUsed, settings.Thresholds), stale, grouped ? GroupedRowTip(w, snapshot.Windows, now, zone, stale) : RowTip(w, now, zone, stale)))
+            .Select(w => new UsageRow(Label(w), $"{Math.Round(w.PercentUsed):0}%", Math.Clamp(w.PercentUsed / 100, 0, 1), ResetText(w, now), LevelFor(w.PercentUsed, settings.Thresholds), stale, nameGroups ? GroupedRowTip(w, snapshot.Windows, now, zone, stale) : RowTip(w, now, zone, stale)))
             .ToList();
     }
+
+    /// <summary>Whether a provider reports one limit per model group (the two that read agy).</summary>
+    internal static bool HasModelGroups(string providerId) => providerId is AntigravityUsageProvider.ProviderId or GeminiUsageProvider.ProviderId;
 
     /// <summary>Antigravity reports one limit per model group: the widget shows one row per window length, for the group that is most used (the one that will run out first).</summary>
     internal static IReadOnlyList<QuotaWindow> MostUsedPerKind(IReadOnlyList<QuotaWindow> windows) =>
@@ -180,7 +190,7 @@ internal static class UsageViewBuilder
     /// <summary>The group names with their percent used, for the Expanded source line and the tooltips: "Gemini 33%, Claude and GPT 0%" (empty unless there are two or more groups).</summary>
     internal static string GroupDetail(UsageSnapshot snapshot)
     {
-        if (snapshot.Source.ProviderId != AntigravityUsageProvider.ProviderId) return "";
+        if (!HasModelGroups(snapshot.Source.ProviderId)) return "";
         var parts = snapshot.Windows
             .Where(w => w.Bucket.Length > 0)
             .GroupBy(w => w.Bucket)

@@ -15,9 +15,12 @@ internal sealed class AgyReportedErrorException(bool signedOut) : Exception("The
     public bool SignedOut { get; } = signedOut;
 }
 
+/// <summary>One quota window of the answer and whether its group is the Gemini group (see <see cref="AgyGroups"/>).</summary>
+internal sealed record AgyWindow(QuotaWindow Window, bool Gemini);
+
 /// <summary>
 /// Reads the JSON that `agy -p /usage --output-format json` prints: an envelope with `status`, `num_turns`, `usage.total_tokens` and
-/// `command` { `name`, `data` { `groups` [ { `name`, `buckets` [ { `window`, `remaining_fraction`, `reset_time` } ] } ] } }. The shape is
+/// `command` { `name`, `data` { `groups` [ { `name`, `buckets` [ { `id`, `window`, `remaining_fraction`, `reset_time` } ] } ] } }. The shape is
 /// not a documented contract, so unknown and missing fields are tolerated and only what is needed is checked. Each bucket becomes one
 /// quota window with the group's name as its bucket; percent used is (1 - remaining_fraction) x 100.
 /// </summary>
@@ -26,7 +29,11 @@ internal static class AgyUsageParser
     public const int WeeklyMinutes = 10080;
     public const int FiveHourMinutes = 300;
 
-    public static IReadOnlyList<QuotaWindow> Parse(string output)
+    /// <summary>Every window of the answer, whichever group it belongs to.</summary>
+    public static IReadOnlyList<QuotaWindow> Parse(string output) => ParseGroups(output).Select(w => w.Window).ToList();
+
+    /// <summary>Every window of the answer, each marked as Gemini or not.</summary>
+    public static IReadOnlyList<AgyWindow> ParseGroups(string output)
     {
         var start = output.IndexOf('{');
         var end = output.LastIndexOf('}');
@@ -63,18 +70,20 @@ internal static class AgyUsageParser
             throw new AgyGuardException("The CLI reports token use.");
         }
 
-        var windows = new List<QuotaWindow>();
+        var windows = new List<AgyWindow>();
         if (root.GetProperty("command").TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
             && data.TryGetProperty("groups", out var groups) && groups.ValueKind == JsonValueKind.Array)
         {
             foreach (var group in groups.EnumerateArray())
             {
                 if (group.ValueKind != JsonValueKind.Object) continue;
-                var name = group.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(n.GetString()) ? n.GetString()!.Trim() : "Antigravity";
+                var name = group.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString()?.Trim() ?? "" : "";
                 if (!group.TryGetProperty("buckets", out var buckets) || buckets.ValueKind != JsonValueKind.Array) continue;
+                var gemini = AgyGroups.IsGemini(name, buckets.EnumerateArray().Select(BucketId));
+                if (name.Length == 0) name = gemini ? "Gemini" : "Antigravity"; // a group without a name
                 foreach (var bucket in buckets.EnumerateArray())
                 {
-                    if (ReadBucket(bucket, name) is { } window) windows.Add(window);
+                    if (ReadBucket(bucket, name) is { } window) windows.Add(new AgyWindow(window, gemini));
                 }
             }
         }
@@ -98,6 +107,9 @@ internal static class AgyUsageParser
 
     private static bool IsZero(JsonElement element, string property) =>
         element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number) && number == 0;
+
+    private static string BucketId(JsonElement bucket) =>
+        bucket.ValueKind == JsonValueKind.Object && bucket.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String ? id.GetString() ?? "" : "";
 
     private static QuotaWindow? ReadBucket(JsonElement bucket, string group)
     {

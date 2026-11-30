@@ -148,16 +148,25 @@ internal sealed class UsageController : IDisposable
         }
 
         _timers.Clear();
-        foreach (var provider in _collector.Providers.Where(p => Settings.IsEnabled(p.Id)))
+        // One timer per provider, except that providers sharing a read (Antigravity and Gemini) have one together.
+        foreach (var group in _collector.Providers.Where(p => Settings.IsEnabled(p.Id)).GroupBy(p => p.SharedRead ?? p.Id))
         {
-            var id = provider.Id;
-            var timer = new System.Windows.Forms.Timer { Interval = (int)(provider.PollInterval ?? Settings.Interval).TotalMilliseconds };
-            timer.Tick += (_, _) => _ = _collector.RefreshAsync(id);
+            var ids = group.Select(p => p.Id).ToList();
+            void Read()
+            {
+                foreach (var id in ids) _ = _collector.RefreshAsync(id);
+            }
+
+            var timer = new System.Windows.Forms.Timer { Interval = (int)(group.First().PollInterval ?? Settings.Interval).TotalMilliseconds };
+            timer.Tick += (_, _) => Read();
             timer.Start();
-            _timers[id] = timer;
-            if (readNow) _ = _collector.RefreshAsync(id);
+            _timers[group.Key] = timer;
+            if (readNow) Read();
         }
     }
+
+    /// <summary>The running read timers, by provider id or shared read (for the tests).</summary>
+    internal IReadOnlyCollection<string> TimerKeys => _timers.Keys;
 
     private void OnStatus(UsageStatus status)
     {
@@ -184,13 +193,16 @@ internal sealed class UsageController : IDisposable
 
     private bool _resumeRetryPending;
 
-    /// <summary>The text of a warning balloon; a provider that reports one limit per model group (Antigravity) names the group.</summary>
+    /// <summary>The text of a warning balloon; a provider that reports one limit per model group (Antigravity, Gemini) names the group.</summary>
     internal static string AlertMessage(UsageAlert alert, UsageSnapshot snapshot, DateTimeOffset now)
     {
         var label = alert.Kind == QuotaKind.FiveHour ? "5-hour" : alert.Kind == QuotaKind.Weekly ? "weekly" : "usage";
         var window = snapshot.Windows.First(w => w.Kind == alert.Kind && w.ResetsAt == alert.ResetsAt && (alert.Group.Length == 0 || w.Bucket == alert.Group));
         var reset = UsageViewBuilder.ResetText(window, now);
-        var of = alert.Group.Length > 0 ? $" of {UsageViewBuilder.ShortGroup(alert.Group)}" : "";
+        var group = UsageViewBuilder.ShortGroup(alert.Group);
+        // The Gemini balloon is already titled "Gemini usage": its usual group name is not repeated.
+        var repeatsTitle = alert.ProviderId == GeminiUsageProvider.ProviderId && group.Equals("Gemini", StringComparison.OrdinalIgnoreCase);
+        var of = alert.Group.Length > 0 && !repeatsTitle ? $" of {group}" : "";
         return $"The {label} window{of} is {Math.Round(alert.PercentUsed):0}% used (warning at {alert.Threshold}%). It resets in {reset}.";
     }
 

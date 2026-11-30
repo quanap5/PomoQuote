@@ -27,11 +27,14 @@ internal sealed partial class MainForm
         // The provider asks for the bridge state and for a missing program on every poll: read the settings file once per few seconds.
         var bridgeStatus = new CachedValue<BridgeStatus>(() => claude.Installer.Check(), TimeSpan.FromSeconds(5), TimeProvider.System);
         _bridgeInstaller = claude.Installer;
+        // Antigravity and Gemini show two parts of one answer: one reader, so one agy process serves both.
+        var agy = new AgyUsageReader(new ProcessAgyRunner(), TimeProvider.System);
         providers ??=
         [
             new CodexUsageProvider(new CodexAppServerSessionFactory(), TimeProvider.System),
             new ClaudeSnapshotProvider(claude.Store, () => bridgeStatus.Get().State, TimeProvider.System, () => bridgeStatus.Get().ProgramMissing),
-            new AntigravityUsageProvider(new ProcessAgyRunner(), TimeProvider.System),
+            new AntigravityUsageProvider(agy),
+            new GeminiUsageProvider(agy),
             new GrokUsageProvider(new GrokAcpSessionFactory(), TimeProvider.System),
         ];
         _usage = new UsageController(

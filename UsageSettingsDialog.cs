@@ -18,6 +18,9 @@ internal sealed class UsageSettingsDialog : Form
     private readonly Label _agyStatus;
     private readonly Label _agyResult;
     private readonly Button _agyTest;
+    private readonly CheckBox _gemini;
+    private readonly Label _geminiResult;
+    private readonly Button _geminiTest;
     private readonly GrokDetector _grokDetector;
     private readonly CheckBox _grok;
     private readonly Label _grokStatus;
@@ -77,7 +80,7 @@ internal sealed class UsageSettingsDialog : Form
 
         var intro = new Label
         {
-            Text = "Shows how much of your Codex, Claude Code, Antigravity and Grok quota is used, read from the official CLIs on this PC. PomoQuote never asks for a password, key or token and never stores one: log in with the CLI itself.",
+            Text = "Shows how much of your Codex, Claude Code, Antigravity, Gemini (in Antigravity) and Grok quota is used, read from the official CLIs on this PC. PomoQuote never asks for a password, key or token and never stores one: log in with the CLI itself.",
             AutoSize = true,
             MaximumSize = new Size(440, 0),
             Margin = new Padding(0, 0, 0, 10),
@@ -127,11 +130,20 @@ internal sealed class UsageSettingsDialog : Form
         _agyStatus = new Label { Text = "Checking for the Antigravity CLI (agy)...", AutoSize = true, MaximumSize = new Size(440, 0), Margin = new Padding(20, 2, 0, 2) };
         _agyTest = new Button { Text = "Test connection", AutoSize = true, Margin = new Padding(20, 2, 8, 2) };
         _agyResult = new Label { Text = "", AutoSize = true, MaximumSize = new Size(320, 0), Anchor = AnchorStyles.Left, Margin = new Padding(0, 8, 0, 2) };
-        _agyTest.Click += async (_, _) => await RunAgyTestAsync();
+        _agyTest.Click += async (_, _) => await RunAgyTestAsync(AntigravityUsageProvider.ProviderId, _agyTest, _agyResult);
         var agyRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(0) };
         agyRow.Controls.Add(_agyTest);
         agyRow.Controls.Add(_agyResult);
-        var agyNote = new Label { Text = "Antigravity is read every 5 minutes with agy's own usage command (it starts agy for a few seconds and uses no model).", AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(20, 2, 0, 2) };
+        var agyNote = new Label { Text = "Antigravity is read every 5 minutes with agy's own usage command (it starts agy for a few seconds and uses no model). It shows every model group except Gemini.", AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(20, 2, 0, 2) };
+        // ---------- Gemini (the Gemini group of the same agy answer) ----------
+        _gemini = new CheckBox { Text = "Show Gemini usage on the widget", AutoSize = true, Checked = current.IsEnabled(GeminiUsageProvider.ProviderId), Margin = new Padding(0, 12, 0, 0) };
+        _geminiTest = new Button { Text = "Test connection", AutoSize = true, Margin = new Padding(20, 2, 8, 2) };
+        _geminiResult = new Label { Text = "", AutoSize = true, MaximumSize = new Size(320, 0), Anchor = AnchorStyles.Left, Margin = new Padding(0, 8, 0, 2) };
+        _geminiTest.Click += async (_, _) => await RunAgyTestAsync(GeminiUsageProvider.ProviderId, _geminiTest, _geminiResult);
+        var geminiRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(0) };
+        geminiRow.Controls.Add(_geminiTest);
+        geminiRow.Controls.Add(_geminiResult);
+        var geminiNote = new Label { Text = "The Gemini quota inside Antigravity, from the same agy read (one read serves both). Not the Gemini app, a Gemini API key or the Gemini CLI.", AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(20, 2, 0, 2) };
         // ---------- Grok ----------
         _grok = new CheckBox { Text = "Show Grok usage on the widget", AutoSize = true, Checked = current.IsEnabled(GrokUsageProvider.ProviderId), Margin = new Padding(0, 12, 0, 0) };
         _grokStatus = new Label { Text = "Checking for the Grok CLI (grok)...", AutoSize = true, MaximumSize = new Size(440, 0), Margin = new Padding(20, 2, 0, 2) };
@@ -206,6 +218,9 @@ internal sealed class UsageSettingsDialog : Form
         layout.Controls.Add(_agyStatus);
         layout.Controls.Add(agyRow);
         layout.Controls.Add(agyNote);
+        layout.Controls.Add(ProviderRow(GeminiUsageProvider.ProviderId, _gemini));
+        layout.Controls.Add(geminiRow);
+        layout.Controls.Add(geminiNote);
         layout.Controls.Add(ProviderRow(GrokUsageProvider.ProviderId, _grok));
         layout.Controls.Add(_grokStatus);
         layout.Controls.Add(grokRow);
@@ -238,7 +253,7 @@ internal sealed class UsageSettingsDialog : Form
     {
         var order = _order.Items.Cast<string>().Select(name => _providers.First(p => p.Name == name).Id).ToList();
         var thresholds = _warn.Value == _critical.Value ? [(int)_warn.Value] : new List<int> { (int)_warn.Value, (int)_critical.Value };
-        return current.WithEnabled(CodexUsageProvider.ProviderId, _codex.Checked).WithEnabled(ClaudeSnapshotProvider.ProviderId, _claudeEnabled.Checked).WithEnabled(AntigravityUsageProvider.ProviderId, _agy.Checked).WithEnabled(GrokUsageProvider.ProviderId, _grok.Checked) with
+        return current.WithEnabled(CodexUsageProvider.ProviderId, _codex.Checked).WithEnabled(ClaudeSnapshotProvider.ProviderId, _claudeEnabled.Checked).WithEnabled(AntigravityUsageProvider.ProviderId, _agy.Checked).WithEnabled(GeminiUsageProvider.ProviderId, _gemini.Checked).WithEnabled(GrokUsageProvider.ProviderId, _grok.Checked) with
         {
             Order = order,
             Expanded = _mode.SelectedIndex == 1,
@@ -429,7 +444,7 @@ internal sealed class UsageSettingsDialog : Form
             var info = await _agyDetector.DetectAsync(_closing.Token);
             if (IsDisposed) return;
             _agyStatus.Text = info.Installed && info.Version.Length > 0 ? $"{info.Detail} (version {info.Version})" : info.Detail;
-            _agyTest.Enabled = info.Installed;
+            _agyTest.Enabled = _geminiTest.Enabled = info.Installed;
         }
         catch (OperationCanceledException)
         {
@@ -437,17 +452,17 @@ internal sealed class UsageSettingsDialog : Form
         }
     }
 
-    /// <summary>The first read: nothing is run until the user presses this (or turns Antigravity on and presses OK).</summary>
-    private async Task RunAgyTestAsync()
+    /// <summary>The Antigravity or Gemini test. The first read: nothing is run until the user presses this (or turns one of them on and presses OK).</summary>
+    private async Task RunAgyTestAsync(string providerId, Button button, Label result)
     {
-        _agyTest.Enabled = false;
-        _agyResult.Text = "Reading...";
+        button.Enabled = false;
+        result.Text = "Reading...";
         try
         {
-            var status = await _test(AntigravityUsageProvider.ProviderId, _closing.Token);
+            var status = await _test(providerId, _closing.Token);
             if (IsDisposed) return;
             var latest = status?.Latest;
-            _agyResult.Text = latest switch
+            result.Text = latest switch
             {
                 null => "No answer.",
                 { State: UsageState.Ok } ok => "OK: " + (UsageViewBuilder.GroupDetail(ok) is { Length: > 0 } groups ? groups : string.Join(", ", ok.Windows.Select(w => $"{UsageViewBuilder.Label(w)} {Math.Round(w.PercentUsed):0}%"))) + " used",
@@ -460,9 +475,10 @@ internal sealed class UsageSettingsDialog : Form
         }
         finally
         {
-            if (!IsDisposed) _agyTest.Enabled = true;
+            if (!IsDisposed) button.Enabled = true;
         }
     }
+
     private async Task DetectGrokAsync()
     {
         try

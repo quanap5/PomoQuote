@@ -55,10 +55,12 @@ internal sealed class UsageCollector : IDisposable
     public void LoadCache()
     {
         if (_cache is null) return;
-        foreach (var snapshot in _cache.Load())
+        foreach (var cached in _cache.Load())
         {
-            if (!_status.TryGetValue(snapshot.Source.ProviderId, out var current) || current.LastGood is not null) continue;
-            _status[snapshot.Source.ProviderId] = current with { Latest = snapshot, LastGood = snapshot };
+            if (!_status.TryGetValue(cached.Source.ProviderId, out var current) || current.LastGood is not null) continue;
+            var snapshot = _providers.First(p => p.Id == cached.Source.ProviderId).Restore(cached);
+            if (snapshot is null) continue;
+            _status[cached.Source.ProviderId] = current with { Latest = snapshot, LastGood = snapshot };
         }
     }
 
@@ -114,13 +116,14 @@ internal sealed class UsageCollector : IDisposable
                 updated = previous with
                 {
                     Latest = snapshot,
-                    LastGood = snapshot.State == UsageState.Ok ? snapshot : previous.LastGood,
+                    // A good answer that holds nothing for this provider ends its old numbers; a failed read keeps them (marked old).
+                    LastGood = snapshot.State == UsageState.Ok ? snapshot : snapshot.State == UsageState.NoQuota ? null : previous.LastGood,
                     Refreshing = false,
                 };
                 _status[providerId] = updated;
             }
 
-            if (snapshot.State == UsageState.Ok) SaveCache();
+            if (snapshot.State is UsageState.Ok or UsageState.NoQuota) SaveCache();
             StatusChanged?.Invoke(this, updated);
         }
         finally
