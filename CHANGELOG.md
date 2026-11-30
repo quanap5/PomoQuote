@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Known issues
 
-- Gemini has a neutral letter tile instead of a logo: Google allows its product icons only with its approval, which PomoQuote does not have.
+- The Gemini icon is Google's official mark used **without permission** from Google, which asks for it (the owner accepted the risk; see `THIRD_PARTY_ASSETS.md`). PomoQuote is not affiliated with or endorsed by Google.
 - With a fifth provider, **Settings > AI Usage** is taller (about 1,190 pixels at 100% scaling) and has to be scrolled on a 1080p screen to reach its last options and buttons.
 
 ## [1.5.1] - 2026-11-27

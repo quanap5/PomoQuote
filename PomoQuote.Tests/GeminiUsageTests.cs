@@ -73,6 +73,57 @@ internal sealed class CountingAgy(string output, bool gated = false) : IAgyRunne
     public void Release() => _pending!.TrySetResult(new AgyRunResult(0, Output));
 }
 
+public sealed class GeminiIconTests
+{
+    /// <summary>SHA-256 of the icon gemini.google.com declares for itself, as served by www.gstatic.com on 2026-11-30.</summary>
+    private const string GoogleSha256 = "5E7CFECAA53F4F65A313FE89B0F389548126544A78FAD8489510C70AE641A4A1";
+
+    [Theory]
+    [InlineData("gemini-on-dark.png")]
+    [InlineData("gemini-on-light.png")]
+    public void The_Gemini_files_are_byte_for_byte_Googles_file(string name)
+    {
+        var bytes = File.ReadAllBytes(Path.Combine(GrokProviderTests.RepoRoot(), "Assets", "Providers", name));
+
+        Assert.Equal(GoogleSha256, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
+    }
+
+    [Fact]
+    public void The_source_is_recorded_and_the_documents_say_that_there_is_no_permission()
+    {
+        var root = GrokProviderTests.RepoRoot();
+        var credits = File.ReadAllText(Path.Combine(root, "THIRD_PARTY_ASSETS.md"));
+        var readme = File.ReadAllText(Path.Combine(root, "README.md"));
+        var changelog = File.ReadAllText(Path.Combine(root, "CHANGELOG.md"));
+
+        Assert.Contains("https://www.gstatic.com/lamda/images/gemini_sparkle_4g_512_lt_f94943af3be039176192d.png", credits);
+        Assert.Contains(GoogleSha256, credits);
+        Assert.Contains("2026-11-30", credits);
+        Assert.Contains("**No licence and no permission.**", credits);
+        Assert.Contains("no permission was obtained from Google", credits);
+        Assert.Contains("accepts the trademark risk", credits);
+        Assert.Contains("not affiliated with, endorsed by or sponsored by Google", credits);
+        Assert.Contains("PomoQuote has no permission from Google", readme);
+        Assert.Contains("used **without permission** from Google", changelog);
+    }
+
+    [Fact]
+    public void The_icon_keeps_Googles_colours_on_both_backgrounds()
+    {
+        using var icons = new ProviderIcons();
+        foreach (var background in new[] { IconBackground.Dark, IconBackground.Light })
+        {
+            var icon = icons.Get("gemini", background, 40)!;
+            var pixels = Enumerable.Range(0, icon.Width).SelectMany(x => Enumerable.Range(0, icon.Height).Select(y => icon.GetPixel(x, y))).Where(p => p.A > 240).ToList();
+
+            Assert.Contains(pixels, p => p.R > 200 && p.G < 120 && p.B < 120); // red
+            Assert.Contains(pixels, p => p.B > 200 && p.R < 100); // blue
+            Assert.Contains(pixels, p => p.G > 150 && p.R < 100 && p.B < 140); // green
+            Assert.Contains(pixels, p => p.R > 200 && p.G > 150 && p.B < 90); // yellow
+        }
+    }
+}
+
 public sealed class GeminiGroupTests
 {
     [Theory]
@@ -589,6 +640,15 @@ public sealed class GeminiWidgetTests : IDisposable
             var box = Assert.Single(All(dialog).OfType<CheckBox>(), c => c.Text == "Show Gemini usage on the widget");
             Assert.False(box.Checked);
             Assert.Contains(All(dialog).OfType<Label>(), l => l.Text.Contains("The Gemini quota inside Antigravity"));
+            // The row shows Gemini's icon, as the other providers' rows show theirs.
+            var iconBox = Assert.Single(box.Parent!.Controls.OfType<ProviderIconBox>());
+            using (var picture = new Bitmap(iconBox.Width, iconBox.Height))
+            {
+                iconBox.DrawToBitmap(picture, new Rectangle(Point.Empty, iconBox.Size));
+                Assert.Contains(Enumerable.Range(0, picture.Width).SelectMany(x => Enumerable.Range(0, picture.Height).Select(y => picture.GetPixel(x, y))),
+                    p => p.B > 180 && p.R < 120);
+            }
+
             var order = Assert.Single(All(dialog).OfType<ListBox>());
             Assert.Equal(["Codex", "Claude", "Antigravity", "Gemini", "Grok"], order.Items.Cast<string>());
             var tests = All(dialog).OfType<Button>().Where(b => b.Text == "Test connection").ToList();

@@ -312,6 +312,8 @@ public sealed class WidgetRedesignTests
     [InlineData("claude", IconBackground.Light)]
     [InlineData("antigravity", IconBackground.Dark)]
     [InlineData("antigravity", IconBackground.Light)]
+    [InlineData("gemini", IconBackground.Dark)]
+    [InlineData("gemini", IconBackground.Light)]
     public void Every_provider_has_a_packaged_icon_for_both_backgrounds_at_the_requested_size(string id, IconBackground background)
     {
         using var icons = new ProviderIcons();
