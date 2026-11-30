@@ -264,6 +264,7 @@ public sealed class WidgetIconsAndDateTests
 
         var keys = new List<string> { "codex-on-dark", "codex-on-light", "claude-neutral-on-dark", "claude-neutral-on-light", "antigravity-on-dark", "antigravity-on-light" };
         if (File.Exists(Path.Combine(RepositoryRoot(), "Assets", "Providers", "claude-on-dark.png"))) keys.AddRange(["claude-on-dark", "claude-on-light"]); // the two files that may be deleted to revert
+        if (File.Exists(Path.Combine(RepositoryRoot(), "Assets", "Providers", "gemini-on-dark.png"))) keys.AddRange(["gemini-on-dark", "gemini-on-light"]); // likewise
         foreach (var key in keys)
         {
             Assert.Contains($"PomoQuote.providers.{key}.png", names);

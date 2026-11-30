@@ -117,6 +117,14 @@ internal sealed partial class WidgetView
 
     private void ShowProviderList()
     {
+        var menu = BuildProviderList();
+        menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
+        menu.Show(_selector, new Point(0, _selector.Height));
+    }
+
+    /// <summary>The list the logo opens: every enabled provider with its icon. The caller disposes it.</summary>
+    internal ContextMenuStrip BuildProviderList()
+    {
         var menu = new ContextMenuStrip { ShowImageMargin = true };
         foreach (var view in _views)
         {
@@ -128,8 +136,7 @@ internal sealed partial class WidgetView
             menu.Items.Add(item);
         }
 
-        menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
-        menu.Show(_selector, new Point(0, _selector.Height));
+        return menu;
     }
 
     private void ScrollBy(int logicalDelta)
@@ -485,9 +492,8 @@ internal sealed partial class WidgetView
             }
 
             // Footer: where the numbers come from and when (or what is wrong), in readable secondary text.
-            var line = view.Source.Length > 0 ? $"{view.Source}  \u00B7  {view.Note}" : view.Note;
             var room = right - left;
-            var shown = UsageViewBuilder.FitNote(view with { Note = line, ShortNote = view.Source.Length > 0 ? $"{view.Source}  \u00B7  {view.Short}" : view.Short }, room, s => graphics.MeasureString(s, footer, int.MaxValue, near).Width);
+            var shown = UsageViewBuilder.Footer(view, room, s => graphics.MeasureString(s, footer, int.MaxValue, near).Width);
             using var footerBrush = new SolidBrush(view.IsProblem ? _theme.Warning : _theme.SecondaryText);
             graphics.DrawString(shown, footer, footerBrush, new RectangleF(left, rowTop, room, UsageGeometry.FooterHeight * u), near);
         }

@@ -43,6 +43,9 @@ public enum UsageState
 
     /// <summary>The read failed (timeout, crash, no network); see <see cref="UsageSnapshot.ErrorText"/>.</summary>
     Error,
+
+    /// <summary>The CLI answered well and the answer holds no quota for this provider (agy listed no Gemini group, or only that one). Earlier numbers are dropped.</summary>
+    NoQuota,
 }
 
 /// <summary>Where the numbers came from.</summary>

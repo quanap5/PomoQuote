@@ -183,7 +183,7 @@ public sealed class AntigravityProviderTests
         var snapshot = await provider.ReadAsync(CancellationToken.None);
 
         Assert.Equal(UsageState.Ok, snapshot.State);
-        Assert.Equal(2, snapshot.Windows.Count);
+        Assert.Equal("Claude and GPT models", Assert.Single(snapshot.Windows).Bucket); // the Gemini group belongs to the Gemini provider
         Assert.Equal("antigravity", snapshot.Source.ProviderId);
         Assert.Equal("", snapshot.Source.AccountKey);
         Assert.Equal("", snapshot.Source.PlanTier);
@@ -390,12 +390,13 @@ public sealed class AntigravityAlertTests
     [Fact]
     public void A_restart_does_not_repeat_the_warnings_that_were_shown()
     {
+        // Groups that stay with Antigravity (a stored key of the Gemini group moves to the Gemini provider, covered there).
         var first = new UsageAlertEngine();
-        first.Evaluate(Groups(90, 90), Levels);
+        first.Evaluate(Groups(90, 90, geminiName: "Some New Models"), Levels);
 
         var restarted = new UsageAlertEngine(first.FiredKeys.ToList());
 
-        Assert.Empty(restarted.Evaluate(Groups(90, 90), Levels).Alerts);
+        Assert.Empty(restarted.Evaluate(Groups(90, 90, geminiName: "Some New Models"), Levels).Alerts);
     }
 
     [Fact]
@@ -666,14 +667,14 @@ public sealed class AntigravityViewTests
     }
 
     [Fact]
-    public void A_single_group_has_no_group_detail()
+    public void A_single_group_is_named_in_the_source_line_and_not_called_the_most_used()
     {
-        var json = AgySamples.With("""[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-02T00:00:00Z"}]}]""");
+        var json = AgySamples.With("""[{"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":0.5,"reset_time":"2026-12-02T00:00:00Z"}]}]""");
 
         var view = UsageViewBuilder.Build(Status(json), UsageSettings.Default, AgySamples.Now, Utc);
 
-        Assert.Equal("Windows", view.Source);
-        Assert.Single(view.Rows);
+        Assert.Equal("Windows · Claude and GPT", view.Source); // the name only: there is nothing to list percentages against
+        Assert.DoesNotContain("most used", Assert.Single(view.Rows).Tip);
     }
 
     [Fact]

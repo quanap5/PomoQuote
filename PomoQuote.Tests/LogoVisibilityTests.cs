@@ -32,6 +32,7 @@ public sealed class LogoVisibilityTests
     [InlineData("codex")]
     [InlineData("claude")]
     [InlineData("antigravity")]
+    [InlineData("gemini")]
     public void Each_logo_fills_at_least_18_px_of_its_box_and_is_bright_on_dark(string id)
     {
         using var icons = new ProviderIcons();
@@ -54,6 +55,7 @@ public sealed class LogoVisibilityTests
     [InlineData("codex")]
     [InlineData("claude")]
     [InlineData("antigravity")]
+    [InlineData("gemini")]
     public void The_light_versions_for_the_settings_dialog_are_normalised_the_same_way(string id)
     {
         using var icons = new ProviderIcons();

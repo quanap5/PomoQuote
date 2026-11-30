@@ -8,7 +8,7 @@ namespace PomoQuote.AiUsage;
 /// <param name="Threshold">The level crossed (percent used).</param>
 /// <param name="PercentUsed">The current percent used.</param>
 /// <param name="ResetsAt">When the window resets.</param>
-/// <param name="Group">The model group the window belongs to, for providers that report one limit per group (Antigravity); empty otherwise.</param>
+/// <param name="Group">The model group the window belongs to, for providers that report one limit per group (Antigravity, Gemini); empty otherwise.</param>
 internal sealed record UsageAlert(string ProviderId, QuotaKind Kind, int Threshold, double PercentUsed, DateTimeOffset ResetsAt, string Group = "");
 
 /// <summary>
@@ -21,7 +21,20 @@ internal sealed class UsageAlertEngine
 {
     private readonly HashSet<string> _fired;
 
-    public UsageAlertEngine(IEnumerable<string>? fired = null) => _fired = new HashSet<string>(fired ?? []);
+    public UsageAlertEngine(IEnumerable<string>? fired = null) => _fired = new HashSet<string>((fired ?? []).Select(MoveGeminiToItsProvider));
+
+    /// <summary>
+    /// Older versions warned about the Gemini group under Antigravity. Such a key moves to the Gemini provider, so that a warning
+    /// already shown for a window is not shown again. Every other key is returned as it is.
+    /// </summary>
+    private static string MoveGeminiToItsProvider(string key)
+    {
+        // provider|environment|account|kind|group|threshold|window
+        var parts = key.Split('|');
+        if (parts.Length != 7 || parts[0] != AntigravityUsageProvider.ProviderId || !AgyGroups.IsGemini(parts[4])) return key;
+        parts[0] = GeminiUsageProvider.ProviderId;
+        return string.Join('|', parts);
+    }
 
     /// <summary>The keys that have fired (for persistence).</summary>
     public IReadOnlyCollection<string> FiredKeys => _fired;
@@ -40,7 +53,7 @@ internal sealed class UsageAlertEngine
             // A window is identified by its reset time truncated to the minute: a provider reports the same reset for the whole
             // window, and a few seconds of jitter between reads must not look like a new window (assumes windows are at least minutes long).
             var windowId = (resetsAt.ToUnixTimeSeconds() / 60).ToString();
-            // Antigravity has one window per model group, each with its own reset time: the group is part of the key, so one group never re-arms or repeats another.
+            // Antigravity and Gemini have one window per model group, each with its own reset time: the group is part of the key, so one group never re-arms or repeats another.
             // Codex and Claude keys have no group part and stay exactly as they were.
             var group = GroupOf(snapshot, window);
             var highest = 0;
@@ -70,9 +83,9 @@ internal sealed class UsageAlertEngine
         return (alerts, changed);
     }
 
-    /// <summary>The group part of a window's alert key: the model group for Antigravity, empty for every other provider.</summary>
+    /// <summary>The group part of a window's alert key: the model group for Antigravity and Gemini, empty for every other provider.</summary>
     private static string GroupOf(UsageSnapshot snapshot, QuotaWindow window) =>
-        snapshot.Source.ProviderId == AntigravityUsageProvider.ProviderId && window.Bucket.Length > 0 ? window.Bucket.Replace('|', '/') : "";
+        UsageViewBuilder.HasModelGroups(snapshot.Source.ProviderId) && window.Bucket.Length > 0 ? window.Bucket.Replace('|', '/') : "";
 }
 
 /// <summary>Stores the fired alert keys in usage-alerts.json (atomic write, defaults on a damaged file).</summary>

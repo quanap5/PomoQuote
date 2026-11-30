@@ -19,6 +19,12 @@ internal interface IUsageProvider
     /// <summary>How often to read this provider, or null for the interval in the settings (a provider that only reads a local file can poll often).</summary>
     TimeSpan? PollInterval => null;
 
+    /// <summary>Providers that name the same shared read are refreshed together by one timer; null for a read of its own.</summary>
+    string? SharedRead => null;
+
+    /// <summary>A cached reading of this provider as it may be shown now, or null to drop it.</summary>
+    UsageSnapshot? Restore(UsageSnapshot cached) => cached;
+
     /// <summary>Reads the quota once. Must honour <paramref name="cancellationToken"/> and clean up any process it started.</summary>
     Task<UsageSnapshot> ReadAsync(CancellationToken cancellationToken);
 }

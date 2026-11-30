@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Gemini** as its own provider in **Settings > AI Usage...** (off by default), with its own row, order, enable box and **Test connection**: the quota of the Gemini model group that the Antigravity CLI reports (weekly, and five-hour when the account has one). It is the Gemini quota **inside Antigravity**, not the Gemini app, a Gemini API key or the Gemini CLI. With Antigravity and Gemini both on, one `agy` run per refresh serves both ([#97](https://github.com/quanap5/PomoQuote/issues/97)).
+
+### Changed
+
+- **Antigravity no longer shows the Gemini group** (rows, tooltips, Expanded source line and warnings): turn **Gemini** on to keep seeing it. Its other groups work as before; when `agy` reports no group for one of the two providers, that provider says *no quota reported*. Saved settings keep their toggles and order, and a warning already shown for a group whose name says Gemini is not repeated for the same window. A Gemini group that only a bucket id identifies (its name does not say Gemini, or it has no name) is not recognised in what the earlier version saved: it can warn once more, and its saved numbers stay under Antigravity until the first new read. With one group left under Antigravity, its source line names that group.
+
+### Known issues
+
+- The Gemini icon is Google's official mark used **without permission** from Google, which asks for it (the owner accepted the risk; see `THIRD_PARTY_ASSETS.md`). PomoQuote is not affiliated with or endorsed by Google.
+- With a fifth provider, **Settings > AI Usage** is taller (about 1,190 pixels at 100% scaling) and has to be scrolled on a 1080p screen to reach its last options and buttons.
+
 ## [1.5.1] - 2026-11-27
 
 Dialogs no longer hide behind the always-on-top widget.
