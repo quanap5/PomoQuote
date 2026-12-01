@@ -44,7 +44,7 @@ public enum UsageState
     /// <summary>The read failed (timeout, crash, no network); see <see cref="UsageSnapshot.ErrorText"/>.</summary>
     Error,
 
-    /// <summary>The CLI answered well and the answer holds no quota for this provider (agy listed no Gemini group, or only that one). Earlier numbers are dropped.</summary>
+    /// <summary>The CLI answered well and the answer holds no quota for this provider (agy listed no Gemini group). Earlier numbers are dropped.</summary>
     NoQuota,
 }
 
@@ -97,13 +97,17 @@ public sealed record QuotaWindow(QuotaKind Kind, int? DurationMinutes, double Pe
 /// <param name="DataSource">Where it came from.</param>
 /// <param name="State">How the read ended.</param>
 /// <param name="ErrorText">Short, non-secret reason for any state other than Ok.</param>
+/// <param name="IsFallback">The windows are another provider's group, shown because the answer listed nothing else: Antigravity showing the Gemini group (one shared quota, on both rows).</param>
+/// <param name="EndsFallback">The answer listed a group of this provider's own, readable or not: earlier fallback numbers must not stay.</param>
 public sealed record UsageSnapshot(
     UsageSource Source,
     IReadOnlyList<QuotaWindow> Windows,
     DateTimeOffset ObservedAt,
     UsageDataSource DataSource,
     UsageState State,
-    string ErrorText = "")
+    string ErrorText = "",
+    bool IsFallback = false,
+    bool EndsFallback = false)
 {
     /// <summary>Whether the numbers are older than twice the refresh interval.</summary>
     public bool IsStale(DateTimeOffset now, TimeSpan interval) => now - ObservedAt > interval + interval;

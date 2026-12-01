@@ -56,10 +56,14 @@ internal sealed class UsageAlertEngine
             // Antigravity and Gemini have one window per model group, each with its own reset time: the group is part of the key, so one group never re-arms or repeats another.
             // Codex and Claude keys have no group part and stay exactly as they were.
             var group = GroupOf(snapshot, window);
+            // The Gemini group is one quota whichever row shows it: its warnings are keyed under the Gemini provider, also when
+            // Antigravity shows it, so that it warns once whatever is turned on and whichever of the two is read first.
+            var keyed = snapshot.IsFallback ? snapshot.Source with { ProviderId = GeminiUsageProvider.ProviderId } : snapshot.Source;
+            if (keyed.ProviderId == GeminiUsageProvider.ProviderId && group.Length > 0) changed |= AdoptOlderKeys(keyed, window.Kind, group);
             var highest = 0;
             foreach (var threshold in thresholds.OrderBy(t => t))
             {
-                var prefix = group.Length > 0 ? $"{snapshot.Source.Key}|{window.Kind}|{group}|{threshold}|" : $"{snapshot.Source.Key}|{window.Kind}|{threshold}|";
+                var prefix = group.Length > 0 ? $"{keyed.Key}|{window.Kind}|{group}|{threshold}|" : $"{keyed.Key}|{window.Kind}|{threshold}|";
                 var key = prefix + windowId;
 
                 // Re-arm: a different window has fired before (this one is new), or usage is back below the level.
@@ -81,6 +85,23 @@ internal sealed class UsageAlertEngine
         }
 
         return (alerts, changed);
+    }
+
+    /// <summary>
+    /// An older version that could not tell from the stored name that a group is Gemini (a bucket id said so) keyed its warnings
+    /// under Antigravity. Now that the group is known to be Gemini, those keys move to the Gemini provider.
+    /// </summary>
+    private bool AdoptOlderKeys(UsageSource gemini, QuotaKind kind, string group)
+    {
+        var old = $"{(gemini with { ProviderId = AntigravityUsageProvider.ProviderId }).Key}|{kind}|{group}|";
+        var found = _fired.Where(k => k.StartsWith(old, StringComparison.Ordinal)).ToList();
+        foreach (var key in found)
+        {
+            _fired.Remove(key);
+            _fired.Add($"{gemini.Key}|{kind}|{group}|{key[old.Length..]}");
+        }
+
+        return found.Count > 0;
     }
 
     /// <summary>The group part of a window's alert key: the model group for Antigravity and Gemini, empty for every other provider.</summary>

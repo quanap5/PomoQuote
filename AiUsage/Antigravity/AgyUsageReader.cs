@@ -146,7 +146,7 @@ internal sealed class AgyUsageReader
             _halted = true;
             return Failed(UsageState.Unsupported, HaltedText);
         }
-        catch (UsageParseException)
+        catch (UsageParseException unreadable)
         {
             // Not the report, a non-zero exit with a sign-in message, or a shape this version does not know.
             if (result.ExitCode != 0 && AgyUsageParser.LooksSignedOut(result.Output))
@@ -154,7 +154,8 @@ internal sealed class AgyUsageReader
                 return Failed(UsageState.NotLoggedIn, "The Antigravity CLI is not signed in. Run agy once in a terminal.");
             }
 
-            return Failed(UsageState.Unsupported, UnexpectedText);
+            // The groups it did list still matter: another group appearing, even unreadable, ends Antigravity's Gemini fallback.
+            return Failed(UsageState.Unsupported, UnexpectedText) with { Answer = new AgyAnswer([], unreadable.ListedGroups) };
         }
     }
 

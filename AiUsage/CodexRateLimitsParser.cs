@@ -6,7 +6,11 @@ namespace PomoQuote.AiUsage;
 internal sealed record CodexRateLimits(string PlanTier, string AccountKey, IReadOnlyList<QuotaWindow> Windows);
 
 /// <summary>The answer is not in a shape this version of PomoQuote understands.</summary>
-internal sealed class UsageParseException(string message) : Exception(message);
+internal sealed class UsageParseException(string message) : Exception(message)
+{
+    /// <summary>For agy: the groups the answer listed (true for Gemini) when none of their quota could be read.</summary>
+    public IReadOnlyList<bool> ListedGroups { get; init; } = [];
+}
 
 /// <summary>
 /// Reads the `result` of Codex's `account/rateLimits/read`: `rateLimits` with `primary` and `secondary` windows

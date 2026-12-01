@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- When `agy` reports only the Gemini group, **Antigravity** now shows that group's numbers, labelled **Gemini Models**, instead of *no quota reported*. The Antigravity and Gemini rows then show **the same shared quota, not two quotas**, and it warns once. When another group is listed again, Antigravity goes back to it and shows no Gemini numbers; a listed group that cannot be read stays *unsupported version* ([#100](https://github.com/quanap5/PomoQuote/issues/100)).
+
 ## [1.6.0] - 2026-11-30
 
 Gemini joins AI Usage as its own provider: the Gemini quota inside Antigravity. It is off until you turn it on, and Antigravity no longer shows the Gemini group.

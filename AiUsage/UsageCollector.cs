@@ -109,21 +109,25 @@ internal sealed class UsageCollector : IDisposable
             }
 
             UsageStatus updated;
+            bool dropped;
             lock (_refreshingLock)
             {
                 finished = true;
                 var previous = _status[providerId];
+                // A good answer that holds nothing for this provider ends its old numbers, and so does one that lists the provider's own
+                // group again after a fallback; any other failed read keeps them (marked old).
+                var ended = snapshot.State == UsageState.NoQuota || (snapshot.EndsFallback && previous.LastGood is { IsFallback: true });
                 updated = previous with
                 {
                     Latest = snapshot,
-                    // A good answer that holds nothing for this provider ends its old numbers; a failed read keeps them (marked old).
-                    LastGood = snapshot.State == UsageState.Ok ? snapshot : snapshot.State == UsageState.NoQuota ? null : previous.LastGood,
+                    LastGood = snapshot.State == UsageState.Ok ? snapshot : ended ? null : previous.LastGood,
                     Refreshing = false,
                 };
+                dropped = previous.LastGood is not null && updated.LastGood is null;
                 _status[providerId] = updated;
             }
 
-            if (snapshot.State is UsageState.Ok or UsageState.NoQuota) SaveCache();
+            if (snapshot.State == UsageState.Ok || dropped) SaveCache();
             StatusChanged?.Invoke(this, updated);
         }
         finally

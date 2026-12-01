@@ -134,7 +134,7 @@ internal sealed class UsageSettingsDialog : Form
         var agyRow = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = new Padding(0) };
         agyRow.Controls.Add(_agyTest);
         agyRow.Controls.Add(_agyResult);
-        var agyNote = new Label { Text = "Antigravity is read every 5 minutes with agy's own usage command (it starts agy for a few seconds and uses no model). It shows every model group except Gemini.", AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(20, 2, 0, 2) };
+        var agyNote = new Label { Text = "Antigravity is read every 5 minutes with agy's own usage command (it starts agy for a few seconds and uses no model). It shows every model group except Gemini; when agy lists only Gemini, it shows that group, labelled Gemini Models (the same quota as the Gemini row).", AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = SystemColors.GrayText, Margin = new Padding(20, 2, 0, 2) };
         // ---------- Gemini (the Gemini group of the same agy answer) ----------
         _gemini = new CheckBox { Text = "Show Gemini usage on the widget", AutoSize = true, Checked = current.IsEnabled(GeminiUsageProvider.ProviderId), Margin = new Padding(0, 12, 0, 0) };
         _geminiTest = new Button { Text = "Test connection", AutoSize = true, Margin = new Padding(20, 2, 8, 2) };
