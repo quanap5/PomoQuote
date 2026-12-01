@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Usage warnings come only from numbers a read has just delivered, no longer from the earlier or cached numbers a row still shows while the next read runs.
-- A warning already shown by a version before 1.6.0 for a Gemini group without a name, or known only by a bucket id, is not shown a second time.
+- A warning already shown by a version before 1.6.0 for a named Gemini group known only by its bucket id is not shown a second time. One for a Gemini group without a name can still be shown once more.
 
 ## [1.6.0] - 2026-11-30
 

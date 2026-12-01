@@ -38,12 +38,6 @@ internal static class AgyUsageParser
     public const int WeeklyMinutes = 10080;
     public const int FiveHourMinutes = 300;
 
-    /// <summary>The name given to a Gemini group that agy lists without one.</summary>
-    public const string UnnamedGeminiGroup = "Gemini";
-
-    /// <summary>The name given to any other group without one (versions before 1.6.0 gave it to every such group).</summary>
-    public const string UnnamedGroup = "Antigravity";
-
     /// <summary>Every window of the answer, whichever group it belongs to.</summary>
     public static IReadOnlyList<QuotaWindow> Parse(string output) => ParseAnswer(output).Windows.Select(w => w.Window).ToList();
 
@@ -98,7 +92,7 @@ internal static class AgyUsageParser
                 var gemini = AgyGroups.IsGemini(name, hasBuckets ? buckets.EnumerateArray().Select(BucketId) : null);
                 listed.Add(gemini);
                 if (!hasBuckets) continue;
-                if (name.Length == 0) name = gemini ? UnnamedGeminiGroup : UnnamedGroup; // a group without a name
+                if (name.Length == 0) name = gemini ? "Gemini" : "Antigravity"; // a group without a name
                 foreach (var bucket in buckets.EnumerateArray())
                 {
                     if (ReadBucket(bucket, name) is { } window) windows.Add(new AgyWindow(window, gemini));

@@ -265,6 +265,33 @@ public sealed class UsageWarningTimingTests : IDisposable
         Assert.Single(_warnings);
     });
 
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("Gemini", "")]
+    [InlineData("", "Antigravity")]
+    [InlineData("Gemini", "Antigravity")]
+    public void A_Gemini_group_and_another_group_without_names_that_reset_together_warn_once_each(string gemini, string other) => OnWindow(ui =>
+    {
+        Enable("antigravity", "gemini");
+        static string Group(string name, string id, string remaining) =>
+            "{" + (name.Length > 0 ? $"\"name\":\"{name}\"," : "") + $"\"buckets\":[{{\"id\":\"{id}\",\"window\":\"weekly\",\"remaining_fraction\":{remaining},\"reset_time\":\"2026-12-02T00:00:00Z\"}}]}}";
+        _agy.Output = FallbackSamples.Answer(Group(gemini, "gemini-weekly", "0.10"), Group(other, "3p-weekly", "0.15")); // 90% and 85% used
+        _agy.Delay = TimeSpan.FromMilliseconds(50);
+        using var controller = Start(ui);
+        var counts = new List<int> { _warnings.Count };
+
+        for (var read = 2; read <= 6; read++)
+        {
+            MinutesPass();
+            Refresh(controller);
+            counts.Add(_warnings.Count);
+        }
+
+        Assert.Equal([2, 2, 2, 2, 2, 2], counts);
+        Assert.Single(_warnings, w => w.Contains("90% used"));
+        Assert.Single(_warnings, w => w.Contains("85% used"));
+    });
+
     [Fact]
     public void A_cached_reading_never_warns_while_a_read_is_running_or_after_it_fails() => OnWindow(ui =>
     {
