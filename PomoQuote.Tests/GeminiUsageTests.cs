@@ -184,22 +184,16 @@ public sealed class GeminiProviderTests
     }
 
     [Fact]
-    public async Task An_answer_with_only_Gemini_or_without_it_is_a_clear_state_for_the_other_provider()
+    public async Task An_answer_without_Gemini_is_a_clear_state_for_the_Gemini_provider()
     {
-        var (antigravity, gemini, reader) = Pair(new CountingAgy(GeminiSamples.OnlyGemini));
-        var none = await antigravity.ReadAsync(CancellationToken.None);
-        Assert.Equal(UsageState.Ok, (await gemini.ReadAsync(CancellationToken.None)).State);
+        var (antigravity, gemini, reader) = Pair(new CountingAgy(GeminiSamples.NoGemini));
+        Assert.Equal(UsageState.Ok, (await antigravity.ReadAsync(CancellationToken.None)).State);
 
-        var (otherAntigravity, otherGemini, _) = Pair(new CountingAgy(GeminiSamples.NoGemini));
-        Assert.Equal(UsageState.Ok, (await otherAntigravity.ReadAsync(CancellationToken.None)).State);
-        var missing = await otherGemini.ReadAsync(CancellationToken.None);
+        var missing = await gemini.ReadAsync(CancellationToken.None);
 
-        Assert.Equal(UsageState.NoQuota, none.State);
         Assert.Equal(UsageState.NoQuota, missing.State);
-        Assert.Empty(none.Windows);
         Assert.Empty(missing.Windows);
         Assert.Contains("no Gemini quota", missing.ErrorText);
-        Assert.Contains("besides Gemini", none.ErrorText);
         Assert.False(reader.Halted);
     }
 

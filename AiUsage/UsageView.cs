@@ -185,7 +185,7 @@ internal static class UsageViewBuilder
         var nameGroups = grouped && (snapshot.Source.ProviderId != GeminiUsageProvider.ProviderId || snapshot.Windows.Select(w => w.Bucket).Distinct().Count() > 1);
         return windows
             .OrderBy(w => w.Kind)
-            .Select(w => new UsageRow(Label(w), $"{Math.Round(w.PercentUsed):0}%", Math.Clamp(w.PercentUsed / 100, 0, 1), ResetText(w, now), LevelFor(w.PercentUsed, settings.Thresholds), stale, nameGroups ? GroupedRowTip(w, snapshot.Windows, now, zone, stale) : RowTip(w, now, zone, stale)))
+            .Select(w => new UsageRow(Label(w), $"{Math.Round(w.PercentUsed):0}%", Math.Clamp(w.PercentUsed / 100, 0, 1), ResetText(w, now), LevelFor(w.PercentUsed, settings.Thresholds), stale, nameGroups ? GroupedRowTip(w, snapshot.Windows, now, zone, stale, asReported: snapshot.IsFallback) : RowTip(w, now, zone, stale)))
             .ToList();
     }
 
@@ -215,27 +215,29 @@ internal static class UsageViewBuilder
 
     /// <summary>
     /// What the source line says about model groups: the detail of two or more groups, or for Antigravity the name of the only one
-    /// (its own name does not say which models the numbers are for).
+    /// (its own name does not say which models the numbers are for). When that one group is the Gemini fallback, the name is given
+    /// as agy reports it ("Gemini Models"), so that the shared quota is plain to see.
     /// </summary>
     private static string SourceGroups(UsageSnapshot snapshot)
     {
         var detail = GroupDetail(snapshot);
         if (detail.Length > 0 || snapshot.Source.ProviderId != AntigravityUsageProvider.ProviderId) return detail;
         var names = snapshot.Windows.Select(w => w.Bucket).Where(b => b.Length > 0).Distinct().ToList();
-        return names.Count == 1 ? ShortGroup(names[0]) : "";
+        return names.Count != 1 ? "" : snapshot.IsFallback ? names[0] : ShortGroup(names[0]);
     }
 
     /// <summary>
     /// The tooltip of the one row: its group (said to be the most used when there is another to compare with), then every other
-    /// group's own used percent and reset time.
+    /// group's own used percent and reset time. <paramref name="asReported"/> keeps the group names whole.
     /// </summary>
-    internal static string GroupedRowTip(QuotaWindow shown, IReadOnlyList<QuotaWindow> all, DateTimeOffset now, TimeZoneInfo zone, bool stale)
+    internal static string GroupedRowTip(QuotaWindow shown, IReadOnlyList<QuotaWindow> all, DateTimeOffset now, TimeZoneInfo zone, bool stale, bool asReported = false)
     {
+        string Name(string group) => asReported ? group : ShortGroup(group);
         var others = all.Where(w => w.Kind == shown.Kind && w.DurationMinutes == shown.DurationMinutes && !ReferenceEquals(w, shown) && w.Bucket.Length > 0).ToList();
         var most = others.Count > 0 ? " (the most used)" : "";
-        var tip = shown.Bucket.Length > 0 ? $"{Label(shown)}, {ShortGroup(shown.Bucket)}{most}: " + RowTip(shown, now, zone, stale)[(Label(shown).Length + 2)..] : RowTip(shown, now, zone, stale);
+        var tip = shown.Bucket.Length > 0 ? $"{Label(shown)}, {Name(shown.Bucket)}{most}: " + RowTip(shown, now, zone, stale)[(Label(shown).Length + 2)..] : RowTip(shown, now, zone, stale);
         if (others.Count == 0) return tip;
-        var lines = others.Select(w => $"{ShortGroup(w.Bucket)}: used {Math.Round(w.PercentUsed):0}%" + (w.IsResetReal && w.ResetsAt is { } at ? (at <= now ? ", reset was due" : $", resets in {ResetText(w, now)}") : "") + ".");
+        var lines = others.Select(w => $"{Name(w.Bucket)}: used {Math.Round(w.PercentUsed):0}%" + (w.IsResetReal && w.ResetsAt is { } at ? (at <= now ? ", reset was due" : $", resets in {ResetText(w, now)}") : "") + ".");
         return tip + "\n" + string.Join("\n", lines);
     }
 

@@ -100,7 +100,7 @@ internal static class AgyUsageParser
             }
         }
 
-        if (windows.Count == 0) throw new UsageParseException("The answer has no usable quota bucket.");
+        if (windows.Count == 0) throw new UsageParseException("The answer has no usable quota bucket.") { ListedGroups = listed };
         return new AgyAnswer(windows, listed);
     }
 

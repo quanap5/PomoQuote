@@ -34,19 +34,29 @@ internal abstract class AgyGroupProvider : IUsageProvider
     /// <summary>The reason shown when the answer is good but holds no group of this provider.</summary>
     protected abstract string NoQuotaText { get; }
 
+    /// <summary>What to show when the answer lists no group of this provider at all: nothing, unless a provider borrows another group.</summary>
+    protected virtual IReadOnlyList<QuotaWindow> Fallback(AgyAnswer answer) => [];
+
     public async Task<UsageSnapshot> ReadAsync(CancellationToken cancellationToken)
     {
         var reading = await _reader.ReadAsync(Id, cancellationToken).ConfigureAwait(false);
         var source = new UsageSource(Id, UsageEnvironment.Windows, "", "");
-        if (reading.State != UsageState.Ok) return UsageSnapshot.Empty(source, reading.ObservedAt, DataSource, reading.State, reading.ErrorText);
+        var listsOwnGroup = reading.Answer.ListedGroups.Any(Shows);
+        UsageSnapshot Nothing(UsageState state, string text) =>
+            UsageSnapshot.Empty(source, reading.ObservedAt, DataSource, state, text) with { EndsFallback = listsOwnGroup };
+
+        if (reading.State != UsageState.Ok) return Nothing(reading.State, reading.ErrorText);
 
         var windows = reading.Answer.Windows.Where(w => Shows(w.Gemini)).Select(w => w.Window).ToList();
         if (windows.Count > 0) return new UsageSnapshot(source, windows, reading.ObservedAt, DataSource, UsageState.Ok);
 
         // A group of this provider that is listed but cannot be read is an answer that is not understood, not an absence of quota.
-        return reading.Answer.ListedGroups.Any(Shows)
-            ? UsageSnapshot.Empty(source, reading.ObservedAt, DataSource, UsageState.Unsupported, AgyUsageReader.UnexpectedText)
-            : UsageSnapshot.Empty(source, reading.ObservedAt, DataSource, UsageState.NoQuota, NoQuotaText);
+        if (listsOwnGroup) return Nothing(UsageState.Unsupported, AgyUsageReader.UnexpectedText);
+
+        var borrowed = Fallback(reading.Answer);
+        return borrowed.Count > 0
+            ? new UsageSnapshot(source, borrowed, reading.ObservedAt, DataSource, UsageState.Ok, IsFallback: true)
+            : Nothing(UsageState.NoQuota, NoQuotaText);
     }
 
     /// <summary>A cached reading as this provider shows it now. A provider caches only its own groups, so as a rule it is shown as it is.</summary>

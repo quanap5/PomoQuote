@@ -44,8 +44,15 @@ internal sealed class UsageCollector : IDisposable
         foreach (var provider in providers) _status[provider.Id] = new UsageStatus(provider.Id, provider.DisplayName, null, null);
     }
 
-    /// <summary>Raised after every read with the provider's new status.</summary>
+    /// <summary>Raised whenever a provider's status changes: after a read, and when the "updating" mark comes or goes.</summary>
     public event EventHandler<UsageStatus>? StatusChanged;
+
+    /// <summary>
+    /// Raised once for every read that ran to its end, with the status that holds what it delivered (<see cref="UsageStatus.Latest"/>),
+    /// before <see cref="StatusChanged"/>. Never for the "updating" mark, a cancelled read or a cached reading: whatever acts on new
+    /// numbers (the warnings) listens here, so that it never acts on old ones.
+    /// </summary>
+    public event EventHandler<UsageStatus>? ReadCompleted;
 
     public IReadOnlyList<IUsageProvider> Providers => _providers;
 
@@ -109,21 +116,26 @@ internal sealed class UsageCollector : IDisposable
             }
 
             UsageStatus updated;
+            bool dropped;
             lock (_refreshingLock)
             {
                 finished = true;
                 var previous = _status[providerId];
+                // A good answer that holds nothing for this provider ends its old numbers, and so does one that lists the provider's own
+                // group again after a fallback; any other failed read keeps them (marked old).
+                var ended = snapshot.State == UsageState.NoQuota || (snapshot.EndsFallback && previous.LastGood is { IsFallback: true });
                 updated = previous with
                 {
                     Latest = snapshot,
-                    // A good answer that holds nothing for this provider ends its old numbers; a failed read keeps them (marked old).
-                    LastGood = snapshot.State == UsageState.Ok ? snapshot : snapshot.State == UsageState.NoQuota ? null : previous.LastGood,
+                    LastGood = snapshot.State == UsageState.Ok ? snapshot : ended ? null : previous.LastGood,
                     Refreshing = false,
                 };
+                dropped = previous.LastGood is not null && updated.LastGood is null;
                 _status[providerId] = updated;
             }
 
-            if (snapshot.State is UsageState.Ok or UsageState.NoQuota) SaveCache();
+            if (snapshot.State == UsageState.Ok || dropped) SaveCache();
+            ReadCompleted?.Invoke(this, updated);
             StatusChanged?.Invoke(this, updated);
         }
         finally

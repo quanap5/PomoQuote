@@ -152,7 +152,7 @@ internal sealed class UsageCacheStore
                 .Select(w => new QuotaWindow(w.Kind, w.DurationMinutes, w.PercentUsed, w.ResetsAt, w.Bucket ?? "", w.IsResetReal))
                 .ToList();
             var source = new UsageSource(entry.Provider, entry.Environment, entry.AccountKey ?? "", entry.PlanTier ?? "");
-            list.Add(new UsageSnapshot(source, windows, entry.ObservedAt, entry.DataSource, UsageState.Ok));
+            list.Add(new UsageSnapshot(source, windows, entry.ObservedAt, entry.DataSource, UsageState.Ok, IsFallback: entry.Fallback));
         }
 
         return list;
@@ -170,6 +170,7 @@ internal sealed class UsageCacheStore
             ObservedAt = s.ObservedAt,
             DataSource = s.DataSource,
             State = UsageState.Ok,
+            Fallback = s.IsFallback,
             Windows = s.Windows.Select(w => new CacheWindow
             {
                 Kind = w.Kind,
@@ -187,7 +188,7 @@ internal sealed class UsageCacheStore
     internal static readonly string[] AllowedKeys =
     [
         "version", "entries", "provider", "environment", "accountKey", "planTier", "observedAt", "dataSource", "state",
-        "windows", "kind", "durationMinutes", "percentUsed", "resetsAt", "bucket", "isResetReal",
+        "windows", "kind", "durationMinutes", "percentUsed", "resetsAt", "bucket", "isResetReal", "fallback",
     ];
 
     private sealed class CacheFile
@@ -205,6 +206,8 @@ internal sealed class UsageCacheStore
         [JsonPropertyName("observedAt")] public DateTimeOffset ObservedAt { get; set; }
         [JsonPropertyName("dataSource")] public UsageDataSource DataSource { get; set; }
         [JsonPropertyName("state")] public UsageState State { get; set; }
+        /// <summary>Written only for a fallback reading (Antigravity showing the Gemini group), so that it is shown as one again.</summary>
+        [JsonPropertyName("fallback"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Fallback { get; set; }
         [JsonPropertyName("windows")] public List<CacheWindow>? Windows { get; set; }
     }
 
