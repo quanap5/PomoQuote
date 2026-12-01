@@ -59,7 +59,7 @@ internal sealed class UsageAlertEngine
             // The Gemini group is one quota whichever row shows it: its warnings are keyed under the Gemini provider, also when
             // Antigravity shows it, so that it warns once whatever is turned on and whichever of the two is read first.
             var keyed = snapshot.IsFallback ? snapshot.Source with { ProviderId = GeminiUsageProvider.ProviderId } : snapshot.Source;
-            if (keyed.ProviderId == GeminiUsageProvider.ProviderId && group.Length > 0) changed |= AdoptOlderKeys(keyed, window.Kind, group);
+            if (keyed.ProviderId == GeminiUsageProvider.ProviderId && group.Length > 0) changed |= AdoptOlderKeys(keyed, window.Kind, group, windowId);
             var highest = 0;
             foreach (var threshold in thresholds.OrderBy(t => t))
             {
@@ -89,19 +89,31 @@ internal sealed class UsageAlertEngine
 
     /// <summary>
     /// An older version that could not tell from the stored name that a group is Gemini (a bucket id said so) keyed its warnings
-    /// under Antigravity. Now that the group is known to be Gemini, those keys move to the Gemini provider.
+    /// under Antigravity. Now that the group is known to be Gemini, those keys move to the Gemini provider. A group without a name
+    /// was then called "Antigravity", as every such group was: only the key of the very window on screen is taken for it.
     /// </summary>
-    private bool AdoptOlderKeys(UsageSource gemini, QuotaKind kind, string group)
+    private bool AdoptOlderKeys(UsageSource gemini, QuotaKind kind, string group, string windowId)
     {
-        var old = $"{(gemini with { ProviderId = AntigravityUsageProvider.ProviderId }).Key}|{kind}|{group}|";
-        var found = _fired.Where(k => k.StartsWith(old, StringComparison.Ordinal)).ToList();
-        foreach (var key in found)
+        var antigravity = (gemini with { ProviderId = AntigravityUsageProvider.ProviderId }).Key;
+        var changed = Move($"{antigravity}|{kind}|{group}|", _ => true);
+        if (group == AgyUsageParser.UnnamedGeminiGroup)
         {
-            _fired.Remove(key);
-            _fired.Add($"{gemini.Key}|{kind}|{group}|{key[old.Length..]}");
+            changed |= Move($"{antigravity}|{kind}|{AgyUsageParser.UnnamedGroup}|", key => key.EndsWith("|" + windowId, StringComparison.Ordinal));
         }
 
-        return found.Count > 0;
+        return changed;
+
+        bool Move(string old, Func<string, bool> wanted)
+        {
+            var found = _fired.Where(k => k.StartsWith(old, StringComparison.Ordinal) && wanted(k)).ToList();
+            foreach (var key in found)
+            {
+                _fired.Remove(key);
+                _fired.Add($"{gemini.Key}|{kind}|{group}|{key[old.Length..]}");
+            }
+
+            return found.Count > 0;
+        }
     }
 
     /// <summary>The group part of a window's alert key: the model group for Antigravity and Gemini, empty for every other provider.</summary>

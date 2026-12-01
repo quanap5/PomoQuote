@@ -380,6 +380,36 @@ public sealed class AntigravityFallbackHistoryTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("antigravity")]
+    [InlineData("gemini")]
+    public async Task A_warning_stored_before_1_6_0_for_a_Gemini_group_without_a_name_is_not_repeated(string provider)
+    {
+        // The version before 1.6.0 called every group without a name "Antigravity"; this one calls a Gemini one "Gemini".
+        var answer = FallbackSamples.Answer("""{"buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.1,"reset_time":"2026-12-02T00:00:00Z"}]}""");
+        var window = new DateTimeOffset(2026, 12, 2, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds() / 60;
+        var engine = new UsageAlertEngine([$"antigravity|Windows||Weekly|Antigravity|80|{window}"]);
+        var snapshot = await Snapshot(provider, answer);
+
+        Assert.Empty(engine.Evaluate(snapshot, Levels).Alerts);
+        Assert.Equal([$"gemini|Windows||Weekly|Gemini|80|{window}"], engine.FiredKeys);
+        // The level still re-arms once the usage has been below it.
+        Assert.Empty(engine.Evaluate(await Snapshot(provider, answer.Replace("0.1,", "0.5,")), Levels).Alerts);
+        Assert.Single(engine.Evaluate(snapshot, Levels).Alerts);
+    }
+
+    [Fact]
+    public async Task A_stored_key_of_a_group_without_a_name_for_another_window_is_left_alone()
+    {
+        var window = new DateTimeOffset(2026, 11, 20, 0, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds() / 60;
+        var stored = $"antigravity|Windows||Weekly|Antigravity|80|{window}";
+        var engine = new UsageAlertEngine([stored]);
+        var answer = FallbackSamples.Answer("""{"buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.1,"reset_time":"2026-12-02T00:00:00Z"}]}""");
+
+        Assert.Single(engine.Evaluate(await Snapshot("gemini", answer), Levels).Alerts);
+        Assert.Contains(stored, engine.FiredKeys);
+    }
+
     [Fact]
     public async Task Warnings_of_other_groups_under_Antigravity_are_left_where_they_are()
     {

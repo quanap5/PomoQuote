@@ -37,6 +37,7 @@ internal sealed class UsageController : IDisposable
         Settings = settingsStore.Load();
         _alerts = new UsageAlertEngine(alertStore.Load());
         _collector = new UsageCollector(providers, clock, cacheStore);
+        _collector.ReadCompleted += (_, status) => Post(() => Warn(status));
         _collector.StatusChanged += (_, status) => Post(() => OnStatus(status));
         _retry.Interval = (int)RetryAfterResume.TotalMilliseconds;
         _retry.Tick += (_, _) =>
@@ -168,18 +169,24 @@ internal sealed class UsageController : IDisposable
     /// <summary>The running read timers, by provider id or shared read (for the tests).</summary>
     internal IReadOnlyCollection<string> TimerKeys => _timers.Keys;
 
+    /// <summary>
+    /// Raises the warnings of the numbers a read has just delivered. Only those: an older reading evaluated again would undo what a
+    /// newer one recorded, and the two rows that share the Gemini warnings would then warn twice.
+    /// </summary>
+    private void Warn(UsageStatus status)
+    {
+        if (status.Latest is not { State: UsageState.Ok } snapshot || !Settings.AlertsEnabled || !Settings.IsEnabled(status.ProviderId)) return;
+
+        var (alerts, changed) = _alerts.Evaluate(snapshot, Settings.Thresholds);
+        if (changed) SaveAlerts();
+        foreach (var alert in alerts)
+        {
+            _notify($"{status.DisplayName} usage", AlertMessage(alert, snapshot, _clock.GetUtcNow()));
+        }
+    }
+
     private void OnStatus(UsageStatus status)
     {
-        if (status.Latest is { State: UsageState.Ok } snapshot && Settings.AlertsEnabled && Settings.IsEnabled(status.ProviderId))
-        {
-            var (alerts, changed) = _alerts.Evaluate(snapshot, Settings.Thresholds);
-            if (changed) SaveAlerts();
-            foreach (var alert in alerts)
-            {
-                _notify($"{status.DisplayName} usage", AlertMessage(alert, snapshot, _clock.GetUtcNow()));
-            }
-        }
-
         // A read that failed right after a resume often means the network is not up yet: try once more shortly.
         if (status.Latest is { State: UsageState.Error } && _resumeRetryPending)
         {

@@ -44,8 +44,15 @@ internal sealed class UsageCollector : IDisposable
         foreach (var provider in providers) _status[provider.Id] = new UsageStatus(provider.Id, provider.DisplayName, null, null);
     }
 
-    /// <summary>Raised after every read with the provider's new status.</summary>
+    /// <summary>Raised whenever a provider's status changes: after a read, and when the "updating" mark comes or goes.</summary>
     public event EventHandler<UsageStatus>? StatusChanged;
+
+    /// <summary>
+    /// Raised once for every read that ran to its end, with the status that holds what it delivered (<see cref="UsageStatus.Latest"/>),
+    /// before <see cref="StatusChanged"/>. Never for the "updating" mark, a cancelled read or a cached reading: whatever acts on new
+    /// numbers (the warnings) listens here, so that it never acts on old ones.
+    /// </summary>
+    public event EventHandler<UsageStatus>? ReadCompleted;
 
     public IReadOnlyList<IUsageProvider> Providers => _providers;
 
@@ -128,6 +135,7 @@ internal sealed class UsageCollector : IDisposable
             }
 
             if (snapshot.State == UsageState.Ok || dropped) SaveCache();
+            ReadCompleted?.Invoke(this, updated);
             StatusChanged?.Invoke(this, updated);
         }
         finally
